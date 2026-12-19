@@ -1829,10 +1829,6 @@ export default function App() {
             </div>
           </div>
 
-          <p className="text-sm text-slate-600 mb-6 leading-relaxed">
-            Sign in with your Google account to open your factory workspace, manage stock and production, keep your business ledgers synced securely, and back up or read data in Google Sheets.
-          </p>
-
           {authError && (
             <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
               {authError}
