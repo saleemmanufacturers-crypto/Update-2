@@ -1,0 +1,71 @@
+{
+  "name": "foundrycast-erp-desktop",
+  "productName": "FoundryCast ERP",
+  "version": "1.0.0",
+  "description": "FoundryCast ERP — Cloud-Synced Desktop Application",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win",
+    "build:portable": "electron-builder --win portable",
+    "build:mac": "electron-builder --mac",
+    "build:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.foundrycast.erp.desktop",
+    "productName": "FoundryCast ERP",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "preload-prompt.cjs",
+      "offline.html",
+      "server-url.html",
+      "icon.png"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "FoundryCast ERP"
+    },
+    "mac": {
+      "icon": "icon.png",
+      "category": "public.app-category.business",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "icon": "icon.png",
+      "category": "Office",
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}

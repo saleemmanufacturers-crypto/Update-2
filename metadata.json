@@ -1,0 +1,6 @@
+{
+  "name": "FoundryCast ERP",
+  "description": "Die-Casting & Job-Work Accounting Suite with dual-scale audit, metal mass-balance, and local-first financial ledgers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
