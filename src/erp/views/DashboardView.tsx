@@ -23,16 +23,7 @@ import {
 import type { ConfigSubTab, ERPState, RawMaterialPool, RouteId } from '../types';
 import { fmtCurr, fmtNum, isSystemBlank } from '../utils';
 
-type FinancialVarKey =
-  | 'netProfit'
-  | 'revenue'
-  | 'cogs'
-  | 'grossProfit'
-  | 'cashIn'
-  | 'cashOut'
-  | 'opexWages'
-  | 'consumablesMetal'
-  | 'purchases';
+type FinancialVarKey = 'netProfit' | 'cogs' | 'grossProfit';
 
 type MassVarKey = 'partyRaw' | 'ownRaw' | 'fgStock' | 'wastage' | 'melted' | 'dispatched';
 
@@ -46,19 +37,13 @@ interface FinancialSeriesDef {
 
 const FINANCIAL_VARS: FinancialSeriesDef[] = [
   { key: 'netProfit', label: 'Net Profit', color: '#0284c7', strokeWidth: 2.8 },
-  { key: 'revenue', label: 'Cumulative Revenue', color: '#059669', strokeWidth: 2.4 },
   { key: 'cogs', label: 'Total COGS', color: '#e11d48', strokeWidth: 2.1 },
-  { key: 'grossProfit', label: 'Gross Profit', color: '#0d9488', strokeWidth: 2.1 },
-  { key: 'cashIn', label: 'Cash Collected', color: '#4f46e5', dashed: true, strokeWidth: 2 },
-  { key: 'cashOut', label: 'Cash Paid Out', color: '#9333ea', dashed: true, strokeWidth: 2 },
-  { key: 'opexWages', label: 'Expenses & Wages', color: '#f59e0b', strokeWidth: 2 },
-  { key: 'consumablesMetal', label: 'Metal & Consumables', color: '#475569', strokeWidth: 1.9 },
-  { key: 'purchases', label: 'Own Purchases', color: '#ea580c', strokeWidth: 1.9 }
+  { key: 'grossProfit', label: 'Gross Profit', color: '#0d9488', strokeWidth: 2.1 }
 ];
 
-const DEFAULT_FINANCIAL_VARS: FinancialVarKey[] = ['netProfit', 'revenue', 'cogs', 'cashIn', 'opexWages'];
+const DEFAULT_FINANCIAL_VARS: FinancialVarKey[] = ['netProfit', 'cogs', 'grossProfit'];
 const DEFAULT_MASS_VARS: MassVarKey[] = ['partyRaw', 'ownRaw', 'fgStock', 'wastage'];
-const FIN_VARS_STORAGE_KEY = 'foundrycast_dash_fin_vars_v1';
+const FIN_VARS_STORAGE_KEY = 'foundrycast_dash_fin_vars_v2';
 
 interface DashboardViewProps {
   state: ERPState;
@@ -146,11 +131,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
   const financialSeries = useMemo(() => {
     const dateSet = new Set([
       ...state.sales.map(x => x.date),
-      ...state.purchases.map(x => x.date),
       ...state.expenses.map(x => x.date),
       ...state.payrolls.filter(x => x.paymentStatus === 'Paid').map(x => x.date),
-      ...state.receipts.map(x => x.date),
-      ...state.payments.map(x => x.date),
       ...state.productions.map(x => x.date),
       ...(state.consumableAllocations || []).map(x => x.entryDate || x.periodTo),
       ...(state.reconciliations || []).map(x => x.date)
@@ -173,11 +155,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
     let cogs = 0;
     let grossProfit = 0;
     let netProfit = 0;
-    let cashIn = 0;
-    let cashOut = 0;
-    let opexWages = 0;
-    let consumablesMetal = 0;
-    let purchases = 0;
 
     return dates.map(d => {
       const daySales = state.sales.filter(s => s.date === d);
@@ -185,13 +162,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
         (sum, s) => sum + (s.entryType === 'Return' ? -1 : 1) * (Number(s.totalAmount) || 0),
         0
       );
-      const dayCashSales = daySales
-        .filter(s => s.paymentMode === 'Cash')
-        .reduce((sum, s) => sum + (s.entryType === 'Return' ? -1 : 1) * (Number(s.totalAmount) || 0), 0);
-
-      const dayRec = state.receipts
-        .filter(r => r.date === d)
-        .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
 
       const dayProds = state.productions.filter(p => p.date === d);
       const dayOwnMetal = dayProds
@@ -231,7 +201,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
 
       const dayPaidPayrolls = state.payrolls.filter(p => p.date === d && p.paymentStatus === 'Paid');
       const dayLaborGross = dayPaidPayrolls.reduce((sum, p) => sum + (Number(p.grossWages) || 0), 0);
-      const dayLaborNetCash = dayPaidPayrolls.reduce((sum, p) => sum + (Number(p.netPayable) || 0), 0);
 
       const dayExpenses = state.expenses.filter(e => e.date === d);
       const dayNonConsumableExpenses = dayExpenses.filter(
@@ -249,17 +218,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
       const dayAdmin = dayNonConsumableExpenses
         .filter(e => !isExpenseAllocatedToProduction(e) && e.allocationType !== 'Direct Selling / Dispatch')
         .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-      const dayAllCashExp = dayNonConsumableExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-
-      const dayOwnPurchases = state.purchases
-        .filter(p => p.date === d && p.ownershipType === 'Own Material')
-        .reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
-      const dayCashPurchases = state.purchases
-        .filter(p => p.date === d && p.ownershipType === 'Own Material' && p.paymentStatus === 'Paid Cash/Bank')
-        .reduce((sum, p) => sum + (Number(p.totalAmount) || 0), 0);
-      const dayVendorPmts = state.payments
-        .filter(pmt => pmt.date === d)
-        .reduce((sum, pmt) => sum + (Number(pmt.amount) || 0), 0);
 
       const dayMatCons =
         dayOwnMetal + dayConsumables + dayAllocatedConsumables + dayRecordedConsumables + dayRecVariance;
@@ -269,23 +227,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
       cogs += dayCogs;
       grossProfit = revenue - cogs;
       netProfit += dayRev - dayCogs - daySelling - dayAdmin;
-      cashIn += dayRec + dayCashSales;
-      cashOut += dayCashPurchases + dayVendorPmts + dayAllCashExp + dayLaborNetCash;
-      opexWages += dayAllCashExp + dayLaborGross;
-      consumablesMetal += dayMatCons;
-      purchases += dayOwnPurchases;
 
       return {
         date: d,
         netProfit,
-        revenue,
         cogs,
-        grossProfit,
-        cashIn,
-        cashOut,
-        opexWages,
-        consumablesMetal,
-        purchases
+        grossProfit
       };
     });
   }, [state]);
@@ -328,13 +275,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
         hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < series.length ? hoveredIdx : series.length - 1;
       const activePoint = series[activeIdx];
 
-      const showAreaForNetProfit = selectedFinVars.includes('netProfit');
-      const areaSourceKey: FinancialVarKey | null = showAreaForNetProfit
-        ? 'netProfit'
-        : selectedFinVars.includes('revenue')
-          ? 'revenue'
-          : null;
-      const areaColor = areaSourceKey === 'netProfit' ? '#0284c7' : '#059669';
+      const areaSourceKey: FinancialVarKey | null = selectedFinVars.includes('netProfit') ? 'netProfit' : null;
+      const areaColor = '#0284c7';
       const areaPath =
         areaSourceKey && series.length > 1
           ? `M ${getX(0).toFixed(1)},${zeroY.toFixed(1)} L ${series
@@ -348,7 +290,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-700">
-              Cumulative Revenue, Costs, Cash Flow &amp; Net Profit (PKR)
+              Net Profit, Total COGS &amp; Gross Profit (PKR)
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -976,7 +918,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ state, onNavigate,
                   : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
               }`}
             >
-              Cash Flow, Costs &amp; Net Profit
+              Net Profit, COGS &amp; Gross Profit
             </button>
             <button
               type="button"
