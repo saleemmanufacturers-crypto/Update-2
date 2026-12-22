@@ -431,6 +431,8 @@ export const erpExpenses = pgTable('erp_expenses', {
   consumableQty: doublePrecision('consumable_qty'),
   consumableUnit: text('consumable_unit'),
   consumableRate: doublePrecision('consumable_rate'),
+  targetPartyPoolId: text('target_party_pool_id'),
+  targetPartyPoolName: text('target_party_pool_name'),
 });
 
 export const erpPayrolls = pgTable('erp_payrolls', {

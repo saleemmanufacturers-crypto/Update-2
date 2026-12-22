@@ -19,6 +19,7 @@ import {
 import { EmptySetupBanner, ExportButtons, FilterBar, LiveConsumablesPanel, NumericInput } from '../components/SharedUI';
 import { postPhysicalReconciliation, resolveItemWeightFlag, resolveSaleAudit, updateReconciliationEntry } from '../actions';
 import {
+  computeZeroWastagePartyStock,
   getConsumableMetricForMaterial,
   getDefaultStandard,
   getItemUsageSummary,
@@ -27,7 +28,8 @@ import {
   getStandardForItem,
   getStandardProcessLabels,
   getStockPoolCatalogOptions,
-  isConsumablePool
+  isConsumablePool,
+  isWastageReplacementPool
 } from '../engine';
 import type { ConfigSubTab, ERPState, ItemMaster, ItemWeightFlag, OwnershipType, RouteId, ToastType } from '../types';
 import {
@@ -95,7 +97,10 @@ export const FinishedGoodsView: React.FC<FinishedGoodsViewProps> = ({
   const [newItemScope, setNewItemScope] = useState<'Specific Customer' | 'Any Customer'>('Specific Customer');
   const [newItemParty, setNewItemParty] = useState(state.customers[0]?.name || '');
   const [newItemRawId, setNewItemRawId] = useState(
-    () => state.rawMaterials.find(r => r.unit === 'KG' && !isConsumablePool(state, r))?.id || ''
+    () =>
+      state.rawMaterials.find(
+        r => r.unit === 'KG' && !isConsumablePool(state, r) && !isWastageReplacementPool(r)
+      )?.id || ''
   );
   const [newItemRateBasis, setNewItemRateBasis] = useState('Per Pc');
   const [newItemJobRate, setNewItemJobRate] = useState(120);
@@ -150,7 +155,7 @@ export const FinishedGoodsView: React.FC<FinishedGoodsViewProps> = ({
 
   const sortedRawMaterialPools = useMemo(() => {
     return (state.rawMaterials || [])
-      .filter(r => !isConsumablePool(state, r))
+      .filter(r => !isConsumablePool(state, r) && !isWastageReplacementPool(r))
       .sort((a, b) => {
         const aKg = a.unit === 'KG' ? 0 : 1;
         const bKg = b.unit === 'KG' ? 0 : 1;
@@ -3249,7 +3254,7 @@ export const RawMaterialsView: React.FC<RawMaterialsViewProps> = ({
   };
 
   const allRawMaterialPools = useMemo(
-    () => (state.rawMaterials || []).filter(rm => !isConsumablePool(state, rm)),
+    () => (state.rawMaterials || []).filter(rm => !isConsumablePool(state, rm) && !isWastageReplacementPool(rm)),
     [state]
   );
   const allConsumablePools = useMemo(
@@ -3291,7 +3296,11 @@ export const RawMaterialsView: React.FC<RawMaterialsViewProps> = ({
         return [
           r.id,
           r.name,
-          isConsumablePool(state, r) ? 'Consumable Pool' : 'Raw Material Pool',
+          isConsumablePool(state, r)
+            ? 'Consumable Pool'
+            : isWastageReplacementPool(r)
+              ? 'Wastage Replacement Pool'
+              : 'Raw Material Pool',
           r.openingDate || '',
           r.standardId || '',
           linkedStd ? `${Number(linkedStd.wastagePct).toFixed(1)}%` : '',
@@ -3971,6 +3980,420 @@ export const ConsumablesInventoryView: React.FC<CommonViewProps> = props => (
   <RawMaterialsView {...props} mode="consumables" />
 );
 
+export interface WastageReplacementInventoryViewProps {
+  state: ERPState;
+  updateState: (updater: (prev: ERPState) => ERPState) => void;
+  onNavigate: (route: RouteId, subTab?: ConfigSubTab) => void;
+  showToast: (msg: string, type?: ToastType) => void;
+  onOpenWastageExpense?: (poolId?: string, targetPartyPoolId?: string) => void;
+}
+
+export const WastageReplacementInventoryView: React.FC<WastageReplacementInventoryViewProps> = ({
+  state,
+  updateState,
+  onNavigate,
+  showToast,
+  onOpenWastageExpense
+}) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [poolName, setPoolName] = useState('');
+  const [standardId, setStandardId] = useState(getDefaultStandard(state).id);
+  const [openingQty, setOpeningQty] = useState(0);
+  const [openingRate, setOpeningRate] = useState(0);
+  const [openingDate, setOpeningDate] = useState(todayStr);
+
+  const zeroWastageRows = useMemo(() => computeZeroWastagePartyStock(state), [state]);
+  const replacementPools = useMemo(
+    () => (state.rawMaterials || []).filter(rm => isWastageReplacementPool(rm)),
+    [state.rawMaterials]
+  );
+
+  const totalBookKg = zeroWastageRows.reduce((s, r) => s + r.bookStockKg, 0);
+  const totalZeroWastageKg = zeroWastageRows.reduce((s, r) => s + r.zeroWastageExpectedKg, 0);
+  const totalGapKg = zeroWastageRows.reduce((s, r) => s + r.unreplenishedGapKg, 0);
+  const totalGrossGapKg = zeroWastageRows.reduce((s, r) => s + r.grossUpGapKg, 0);
+  const totalGapVal = zeroWastageRows.reduce((s, r) => s + r.estGapValueRs, 0);
+  const totalGrossGapVal = zeroWastageRows.reduce((s, r) => s + r.estGrossGapValueRs, 0);
+
+  const totalAssetQtyKg = replacementPools.reduce((s, r) => s + Math.max(0, Number(r.qty) || 0), 0);
+  const totalAssetValueRs = replacementPools.reduce(
+    (s, r) => s + Math.max(0, Number(r.qty) || 0) * (Number(r.avgRate) || 0),
+    0
+  );
+
+  const handleCreatePool = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = poolName.trim();
+    if (!cleanName) {
+      showToast('Please enter a pool name.', 'error');
+      return;
+    }
+    const std = getStandardById(state, standardId) || getDefaultStandard(state);
+    let newId = '';
+    updateState(prev => {
+      newId = nextId('RM', prev.rawMaterials);
+      return {
+        ...prev,
+        rawMaterials: [
+          ...prev.rawMaterials,
+          {
+            id: newId,
+            name: cleanName,
+            category: 'Wastage Replacement',
+            standardId: std.id,
+            materialId: std.materialId || '',
+            ownershipType: 'Own Material',
+            partyName: 'Internal',
+            qty: Math.max(0, Number(openingQty) || 0),
+            unit: 'KG',
+            avgRate: Math.max(0, Number(openingRate) || 0),
+            openingDate
+          }
+        ]
+      };
+    });
+    setPoolName('');
+    setOpeningQty(0);
+    setOpeningRate(0);
+    setShowAddModal(false);
+    showToast(`Added Wastage Replacement pool ${newId}: ${cleanName}.`, 'success');
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">Party Book Stock</div>
+          <div className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+            {fmtNum(totalBookKg, 2)} kg
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {zeroWastageRows.length} party pool{zeroWastageRows.length === 1 ? '' : 's'}
+          </div>
+        </div>
+        <div className="bg-indigo-50/70 rounded-xl border border-indigo-200 p-4 shadow-xs">
+          <div className="text-[11px] font-semibold text-indigo-800">If Zero Wastage (Expected)</div>
+          <div className="text-lg font-bold text-indigo-950 font-mono tabular-nums mt-0.5">
+            {fmtNum(totalZeroWastageKg, 2)} kg
+          </div>
+          <div className="text-[11px] text-indigo-700 mt-0.5">Book + Unreplenished wastage</div>
+        </div>
+        <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-4 shadow-xs">
+          <div className="text-[11px] font-semibold text-amber-800">Wastage Gap Remaining</div>
+          <div className="text-lg font-bold text-amber-950 font-mono tabular-nums mt-0.5">
+            {fmtNum(totalGapKg, 2)} kg
+          </div>
+          <div className="text-[11px] text-amber-800 mt-0.5">
+            Gross-up: {fmtNum(totalGrossGapKg, 2)} kg · Est. {fmtCurr(totalGrossGapVal > 0 ? totalGrossGapVal : totalGapVal)}
+          </div>
+        </div>
+        <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4 shadow-xs">
+          <div className="text-[11px] font-semibold text-emerald-800">Replacement Asset On Hand</div>
+          <div className="text-lg font-bold text-emerald-950 font-mono tabular-nums mt-0.5">
+            {fmtNum(totalAssetQtyKg, 2)} kg
+          </div>
+          <div className="text-[11px] text-emerald-800 mt-0.5">
+            Asset Value: {fmtCurr(totalAssetValueRs)}
+          </div>
+        </div>
+      </div>
+
+      {/* Section 1: Zero-Wastage Expected Stock (Party Material) */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              1. Zero-Wastage Expected Stock &amp; Party Wastage Gap
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Shows how much party material should be in stock if wastage were zero, minus wastage already replenished.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('purchases')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slatebrand-700 hover:bg-slatebrand-800 rounded-lg"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Purchase Replacement</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">Party / Material Pool</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Book Stock</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Total Loss</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Replenished</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Should Be (0% Waste)</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Net Gap</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Gross-Up Buy/Issue</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Est. Value</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {zeroWastageRows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                    No party raw material (KG) pools found yet.
+                  </td>
+                </tr>
+              ) : (
+                zeroWastageRows.map(row => (
+                  <tr key={row.poolId} className="hover:bg-slate-50">
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">{row.poolName}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {row.poolId} · {row.partyName}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {fmtNum(row.bookStockKg, 2)} {row.unit}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-rose-700">
+                      <div>{fmtNum(row.totalWastageKg + row.adjustmentShortageKg, 2)} {row.unit}</div>
+                      {row.adjustmentShortageKg > 0 && (
+                        <div className="text-[10px] text-rose-600">
+                          incl. {fmtNum(row.adjustmentShortageKg, 2)} adj. shortage
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-700">
+                      {fmtNum(row.totalReplenishedKg, 2)} {row.unit}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-indigo-900 bg-indigo-50/40">
+                      {fmtNum(row.zeroWastageExpectedKg, 2)} {row.unit}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-amber-900 bg-amber-50/40">
+                      {fmtNum(row.unreplenishedGapKg, 2)} {row.unit}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums bg-rose-50/30">
+                      <div className="font-bold text-rose-900">
+                        {fmtNum(row.grossUpGapKg, 2)} {row.unit}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        @{row.stdWastagePct.toFixed(1)}% melt loss
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                      {row.estReplacementRate > 0 ? (
+                        <div>
+                          <div className="font-semibold">{fmtCurr(row.estGrossGapValueRs)}</div>
+                          <div className="text-[10px] text-slate-500">
+                            Net: {fmtCurr(row.estGapValueRs)}
+                          </div>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {onOpenWastageExpense && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWastageExpense(replacementPools[0]?.id, row.poolId)}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md"
+                        >
+                          Replace / Expense
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Section 2: Wastage Replacement Asset Inventory */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              2. Wastage Replacement Inventory (Factory Asset Pools)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Held as an asset (like Consumables). Charged to P&amp;L and allocated to production only when issued as Wastage Expense.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {onOpenWastageExpense && (
+              <button
+                type="button"
+                onClick={() => onOpenWastageExpense(replacementPools[0]?.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg"
+              >
+                <span>Charge Wastage Expense</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>New Replacement Pool</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">Pool ID / Name</th>
+                <th className="px-4 py-2.5 font-semibold">Standard</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Qty On Hand</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Avg Rate (Rs.)</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Asset Value (Rs.)</th>
+                <th className="px-4 py-2.5 font-semibold text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {replacementPools.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                    No Wastage Replacement pools yet. Create one here or buy under Purchases → Category: Wastage Replacement.
+                  </td>
+                </tr>
+              ) : (
+                replacementPools.map(pool => {
+                  const std = getStandardById(state, pool.standardId);
+                  const val = Math.max(0, Number(pool.qty) || 0) * (Number(pool.avgRate) || 0);
+                  return (
+                    <tr key={pool.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{pool.name}</div>
+                        <div className="text-[11px] text-slate-500">{pool.id} · Own Material (Asset)</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{std ? std.material : '—'}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-emerald-800">
+                        {fmtNum(pool.qty, 2)} {pool.unit || 'KG'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700">
+                        {fmtCurr(pool.avgRate)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                        {fmtCurr(val)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {onOpenWastageExpense && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenWastageExpense(pool.id)}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-slatebrand-700 bg-slatebrand-50 hover:bg-slatebrand-100 border border-slatebrand-200 rounded-md"
+                          >
+                            Use in Expense
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <form
+            onSubmit={handleCreatePool}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h4 className="text-sm font-bold text-slate-900">New Wastage Replacement Pool</h4>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Pool Name</label>
+                <input
+                  type="text"
+                  value={poolName}
+                  onChange={e => setPoolName(e.target.value)}
+                  placeholder="e.g. Aluminum Wastage Replacement"
+                  required
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Material Standard</label>
+                <select
+                  value={standardId}
+                  onChange={e => setStandardId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                >
+                  {state.standards.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.material} ({s.id})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Opening Qty (kg)</label>
+                  <NumericInput
+                    value={openingQty}
+                    onValueChange={setOpeningQty}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Opening Rate (Rs./kg)</label>
+                  <NumericInput
+                    value={openingRate}
+                    onValueChange={setOpeningRate}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Opening Date</label>
+                <input
+                  type="date"
+                  value={openingDate}
+                  onChange={e => setOpeningDate(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-slatebrand-700 hover:bg-slatebrand-800 rounded-lg"
+              >
+                Create Pool
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // ---------------------------------------------------------------------------
 // AUDIT AND ADJUSTMENTS VIEW
 // ---------------------------------------------------------------------------
@@ -4105,7 +4528,10 @@ export const AuditView: React.FC<CommonViewProps> = ({
   };
 
   const kgRawPools = useMemo(
-    () => (state.rawMaterials || []).filter(r => !isConsumablePool(state, r) && r.unit === 'KG'),
+    () =>
+      (state.rawMaterials || []).filter(
+        r => !isConsumablePool(state, r) && !isWastageReplacementPool(r) && r.unit === 'KG'
+      ),
     [state]
   );
 

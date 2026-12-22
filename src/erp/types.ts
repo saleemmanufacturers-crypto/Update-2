@@ -5,6 +5,7 @@ export type RouteId =
   | 'trading_items'
   | 'raw_materials'
   | 'consumable_inventory'
+  | 'wastage_replacement'
   | 'audit'
   | 'sales'
   | 'purchases'
@@ -160,7 +161,7 @@ export interface EmployeeMaster {
   loanBalance: number;
 }
 
-export type ExpenseNature = 'General' | 'Utilities' | 'Consumable Consumption';
+export type ExpenseNature = 'General' | 'Utilities' | 'Consumable Consumption' | 'Wastage Expense';
 
 export interface ExpenseCategoryMaster {
   id: string;
@@ -486,6 +487,8 @@ export interface ExpenseRecord {
   consumableRate?: number;
   utilityUnits?: number;
   utilityUnitLabel?: string;
+  targetPartyPoolId?: string;
+  targetPartyPoolName?: string;
 }
 
 export interface PayrollRecord {

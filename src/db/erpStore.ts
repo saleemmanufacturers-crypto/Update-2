@@ -1053,7 +1053,8 @@ export async function loadUserERPState(
         expenseType:
           r.expenseType === 'General' ||
           r.expenseType === 'Utilities' ||
-          r.expenseType === 'Consumable Consumption'
+          r.expenseType === 'Consumable Consumption' ||
+          r.expenseType === 'Wastage Expense'
             ? r.expenseType
             : undefined,
         isAllocatedToProduction:
@@ -1071,6 +1072,8 @@ export async function loadUserERPState(
         consumableQty: r.consumableQty ?? undefined,
         consumableUnit: r.consumableUnit || undefined,
         consumableRate: r.consumableRate ?? undefined,
+        targetPartyPoolId: r.targetPartyPoolId || undefined,
+        targetPartyPoolName: r.targetPartyPoolName || undefined,
       })),
       payrolls: payrollsRows.map(r => ({
         id: r.recordId,
@@ -1761,6 +1764,8 @@ export async function saveUserERPState(
           consumableQty: typeof ex.consumableQty === 'number' ? ex.consumableQty : null,
           consumableUnit: ex.consumableUnit || null,
           consumableRate: typeof ex.consumableRate === 'number' ? ex.consumableRate : null,
+          targetPartyPoolId: ex.targetPartyPoolId || null,
+          targetPartyPoolName: ex.targetPartyPoolName || null,
         })),
       );
 

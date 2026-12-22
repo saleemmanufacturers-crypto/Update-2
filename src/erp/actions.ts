@@ -1132,7 +1132,7 @@ export function resolveItemWeightFlag(
 export interface PostPurchaseInput {
   date: string;
   ownershipType: OwnershipType;
-  category: 'Raw Material' | 'Consumables' | 'Trading Item';
+  category: 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item';
   vendorOrParty: string;
   materialSelection: string; // existing RM id, Trading Item code, or '__NEW__'
   customMaterialName?: string;
@@ -1317,6 +1317,7 @@ export interface PostExpenseInput {
   consumableQty?: number;
   utilityUnits?: number;
   utilityUnitLabel?: string;
+  targetPartyPoolId?: string;
 }
 
 export function postExpenseEntry(
@@ -1339,17 +1340,23 @@ export function postExpenseEntry(
       ? input.isAllocatedToProduction
       : input.allocationType === 'Factory Overhead (Allocatable)';
 
-  if (isAllocated && input.periodFrom && input.periodTo && input.periodFrom > input.periodTo) {
-    return { ok: false, error: 'Allocation Start Date cannot be later than Allocation End Date.' };
+  if (input.periodFrom && input.periodTo && input.periodFrom > input.periodTo) {
+    return { ok: false, error: 'Expense Period Start Date cannot be later than End Date.' };
   }
 
   const next = structuredClone(state);
   const expId = nextId('EXP', next.expenses);
 
-  if (expenseType === 'Consumable Consumption') {
+  if (expenseType === 'Consumable Consumption' || expenseType === 'Wastage Expense') {
+    const isWastage = expenseType === 'Wastage Expense';
     const pool = next.rawMaterials.find(r => r.id === input.consumablePoolId);
     if (!pool) {
-      return { ok: false, error: 'Please select a Consumable Inventory Pool.' };
+      return {
+        ok: false,
+        error: isWastage
+          ? 'Please select a Wastage Replacement Inventory Pool.'
+          : 'Please select a Consumable Inventory Pool.'
+      };
     }
     const qty = Number(input.consumableQty) || 0;
     if (qty <= 0) {
@@ -1359,7 +1366,23 @@ export function postExpenseEntry(
     if (qty > availableQty + 1e-6) {
       return {
         ok: false,
-        error: `Insufficient stock in ${pool.name}. Available: ${fmtNum(availableQty, 3)} ${pool.unit || 'Ltr'}.`
+        error: `Insufficient stock in ${pool.name}. Available: ${fmtNum(availableQty, 3)} ${pool.unit || (isWastage ? 'KG' : 'Ltr')}.`
+      };
+    }
+
+    let targetPartyPool = isWastage && input.targetPartyPoolId
+      ? next.rawMaterials.find(r => r.id === input.targetPartyPoolId && r.ownershipType === 'Party Material')
+      : undefined;
+    if (isWastage && input.targetPartyPoolId && !targetPartyPool) {
+      return { ok: false, error: 'Selected Party Material pool was not found.' };
+    }
+    if (
+      targetPartyPool &&
+      (targetPartyPool.unit || 'KG').toUpperCase() !== (pool.unit || 'KG').toUpperCase()
+    ) {
+      return {
+        ok: false,
+        error: `Unit mismatch: cannot top up ${targetPartyPool.name} (${targetPartyPool.unit}) from ${pool.name} (${pool.unit}).`
       };
     }
 
@@ -1370,31 +1393,40 @@ export function postExpenseEntry(
     }
 
     pool.qty = Number(Math.max(0, availableQty - qty).toFixed(3));
-    const unitLabel = pool.unit || 'Ltr';
+    if (targetPartyPool) {
+      targetPartyPool.qty = Number(((Number(targetPartyPool.qty) || 0) + qty).toFixed(3));
+    }
+    const unitLabel = pool.unit || (isWastage ? 'KG' : 'Ltr');
     const desc =
       (input.description || '').trim() ||
-      `${pool.name} consumed (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`;
+      (isWastage
+        ? `${pool.name} issued to ${targetPartyPool ? `${targetPartyPool.partyName} (${targetPartyPool.name})` : 'wastage gap'} (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`
+        : `${pool.name} consumed (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`);
 
     next.expenses.unshift({
       id: expId,
       date: input.date,
-      periodFrom: isAllocated ? input.periodFrom || input.date : '',
-      periodTo: isAllocated ? input.periodTo || input.date : '',
-      expenseType: 'Consumable Consumption',
+      periodFrom: input.periodFrom || (isAllocated ? input.date : ''),
+      periodTo: input.periodTo || (isAllocated ? input.date : ''),
+      expenseType,
       isAllocatedToProduction: isAllocated,
-      category: (input.category || '').trim() || 'Consumable',
+      category: isWastage ? 'Wastage Expense' : (input.category || '').trim() || 'Consumable',
       description: desc,
       allocationType: isAllocated ? 'Factory Overhead (Allocatable)' : 'General Admin (Non-Production)',
-      allocationBasis: isAllocated ? input.allocationBasis || 'By Finished Weight (kg)' : 'Direct P&L Charge',
+      allocationBasis: isAllocated
+        ? input.allocationBasis || (isWastage ? 'By Wastage Weight (kg)' : 'By Finished Weight (kg)')
+        : 'Direct P&L Charge',
       standardIdFilter: isAllocated ? input.standardIdFilter || 'All' : 'All',
-      machineSection: (input.machineSection || '').trim() || 'Factory Floor',
+      machineSection: (input.machineSection || '').trim() || (isWastage ? 'Melting & Die-Casting' : 'Factory Floor'),
       amount: computedAmt,
       accountId: '',
       consumablePoolId: pool.id,
       consumablePoolName: pool.name,
       consumableQty: Number(qty.toFixed(3)),
       consumableUnit: unitLabel,
-      consumableRate: rate
+      consumableRate: rate,
+      targetPartyPoolId: targetPartyPool?.id,
+      targetPartyPoolName: targetPartyPool ? `${targetPartyPool.name} (${targetPartyPool.partyName})` : undefined
     });
 
     return { ok: true, state: next, expId, amount: computedAmt, expenseType };
@@ -1417,8 +1449,8 @@ export function postExpenseEntry(
   next.expenses.unshift({
     id: expId,
     date: input.date,
-    periodFrom: isAllocated ? input.periodFrom || input.date : '',
-    periodTo: isAllocated ? input.periodTo || input.date : '',
+    periodFrom: input.periodFrom || (isAllocated ? input.date : ''),
+    periodTo: input.periodTo || (isAllocated ? input.date : ''),
     expenseType,
     isAllocatedToProduction: isAllocated,
     category: input.category,
@@ -2463,7 +2495,7 @@ export interface UpdatePurchaseInput {
   id: string;
   date: string;
   ownershipType: OwnershipType;
-  category: 'Raw Material' | 'Consumables' | 'Trading Item';
+  category: 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item';
   vendorOrParty: string;
   materialSelection: string; // RM pool id or Trading Item code
   unit: string;
@@ -2660,10 +2692,22 @@ export function updateExpenseEntry(
 
   const next = structuredClone(state);
   const oldType = resolveExpenseType(existing);
-  if (oldType === 'Consumable Consumption' && existing.consumablePoolId && Number(existing.consumableQty) > 0) {
+  if (
+    (oldType === 'Consumable Consumption' || oldType === 'Wastage Expense') &&
+    existing.consumablePoolId &&
+    Number(existing.consumableQty) > 0
+  ) {
     const oldPool = next.rawMaterials.find(r => r.id === existing.consumablePoolId);
     if (oldPool) {
       oldPool.qty = Number((Number(oldPool.qty) + (Number(existing.consumableQty) || 0)).toFixed(3));
+    }
+    if (oldType === 'Wastage Expense' && existing.targetPartyPoolId) {
+      const oldPartyPool = next.rawMaterials.find(r => r.id === existing.targetPartyPoolId);
+      if (oldPartyPool) {
+        oldPartyPool.qty = Number(
+          Math.max(0, (Number(oldPartyPool.qty) || 0) - (Number(existing.consumableQty) || 0)).toFixed(3)
+        );
+      }
     }
   }
 
@@ -2679,16 +2723,22 @@ export function updateExpenseEntry(
       ? input.isAllocatedToProduction
       : input.allocationType === 'Factory Overhead (Allocatable)';
 
-  if (isAllocated && input.periodFrom && input.periodTo && input.periodFrom > input.periodTo) {
-    return { ok: false, error: 'Allocation Start Date cannot be later than Allocation End Date.' };
+  if (input.periodFrom && input.periodTo && input.periodFrom > input.periodTo) {
+    return { ok: false, error: 'Expense Period Start Date cannot be later than End Date.' };
   }
 
   const idx = next.expenses.findIndex(e => e.id === input.id);
 
-  if (expenseType === 'Consumable Consumption') {
+  if (expenseType === 'Consumable Consumption' || expenseType === 'Wastage Expense') {
+    const isWastage = expenseType === 'Wastage Expense';
     const pool = next.rawMaterials.find(r => r.id === input.consumablePoolId);
     if (!pool) {
-      return { ok: false, error: 'Please select a Consumable Inventory Pool.' };
+      return {
+        ok: false,
+        error: isWastage
+          ? 'Please select a Wastage Replacement Inventory Pool.'
+          : 'Please select a Consumable Inventory Pool.'
+      };
     }
     const qty = Number(input.consumableQty) || 0;
     if (qty <= 0) {
@@ -2698,7 +2748,23 @@ export function updateExpenseEntry(
     if (qty > availableQty + 1e-6) {
       return {
         ok: false,
-        error: `Insufficient stock in ${pool.name}. Available: ${fmtNum(availableQty, 3)} ${pool.unit || 'Ltr'}.`
+        error: `Insufficient stock in ${pool.name}. Available: ${fmtNum(availableQty, 3)} ${pool.unit || (isWastage ? 'KG' : 'Ltr')}.`
+      };
+    }
+
+    const targetPartyPool = isWastage && input.targetPartyPoolId
+      ? next.rawMaterials.find(r => r.id === input.targetPartyPoolId && r.ownershipType === 'Party Material')
+      : undefined;
+    if (isWastage && input.targetPartyPoolId && !targetPartyPool) {
+      return { ok: false, error: 'Selected Party Material pool was not found.' };
+    }
+    if (
+      targetPartyPool &&
+      (targetPartyPool.unit || 'KG').toUpperCase() !== (pool.unit || 'KG').toUpperCase()
+    ) {
+      return {
+        ok: false,
+        error: `Unit mismatch: cannot top up ${targetPartyPool.name} (${targetPartyPool.unit}) from ${pool.name} (${pool.unit}).`
       };
     }
 
@@ -2709,31 +2775,40 @@ export function updateExpenseEntry(
     }
 
     pool.qty = Number(Math.max(0, availableQty - qty).toFixed(3));
-    const unitLabel = pool.unit || 'Ltr';
+    if (targetPartyPool) {
+      targetPartyPool.qty = Number(((Number(targetPartyPool.qty) || 0) + qty).toFixed(3));
+    }
+    const unitLabel = pool.unit || (isWastage ? 'KG' : 'Ltr');
     const desc =
       (input.description || '').trim() ||
-      `${pool.name} consumed (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`;
+      (isWastage
+        ? `${pool.name} issued to ${targetPartyPool ? `${targetPartyPool.partyName} (${targetPartyPool.name})` : 'wastage gap'} (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`
+        : `${pool.name} consumed (${fmtNum(qty, 2)} ${unitLabel} @ ${fmtCurr(rate)}/${unitLabel})`);
 
     next.expenses[idx] = {
       ...existing,
       date: input.date,
-      periodFrom: isAllocated ? input.periodFrom || input.date : '',
-      periodTo: isAllocated ? input.periodTo || input.date : '',
-      expenseType: 'Consumable Consumption',
+      periodFrom: input.periodFrom || (isAllocated ? input.date : ''),
+      periodTo: input.periodTo || (isAllocated ? input.date : ''),
+      expenseType,
       isAllocatedToProduction: isAllocated,
-      category: (input.category || '').trim() || 'Consumable',
+      category: isWastage ? 'Wastage Expense' : (input.category || '').trim() || 'Consumable',
       description: desc,
       allocationType: isAllocated ? 'Factory Overhead (Allocatable)' : 'General Admin (Non-Production)',
-      allocationBasis: isAllocated ? input.allocationBasis || 'By Finished Weight (kg)' : 'Direct P&L Charge',
+      allocationBasis: isAllocated
+        ? input.allocationBasis || (isWastage ? 'By Wastage Weight (kg)' : 'By Finished Weight (kg)')
+        : 'Direct P&L Charge',
       standardIdFilter: isAllocated ? input.standardIdFilter || 'All' : 'All',
-      machineSection: (input.machineSection || '').trim() || 'Factory Floor',
+      machineSection: (input.machineSection || '').trim() || (isWastage ? 'Melting & Die-Casting' : 'Factory Floor'),
       amount: computedAmt,
       accountId: '',
       consumablePoolId: pool.id,
       consumablePoolName: pool.name,
       consumableQty: Number(qty.toFixed(3)),
       consumableUnit: unitLabel,
-      consumableRate: rate
+      consumableRate: rate,
+      targetPartyPoolId: targetPartyPool?.id,
+      targetPartyPoolName: targetPartyPool ? `${targetPartyPool.name} (${targetPartyPool.partyName})` : undefined
     };
 
     return { ok: true, state: next, expId: input.id, amount: computedAmt, expenseType };
@@ -2756,8 +2831,8 @@ export function updateExpenseEntry(
   next.expenses[idx] = {
     ...existing,
     date: input.date,
-    periodFrom: isAllocated ? input.periodFrom || input.date : '',
-    periodTo: isAllocated ? input.periodTo || input.date : '',
+    periodFrom: input.periodFrom || (isAllocated ? input.date : ''),
+    periodTo: input.periodTo || (isAllocated ? input.date : ''),
     expenseType,
     isAllocatedToProduction: isAllocated,
     category: input.category,
@@ -2773,6 +2848,8 @@ export function updateExpenseEntry(
     consumableQty: undefined,
     consumableUnit: undefined,
     consumableRate: undefined,
+    targetPartyPoolId: undefined,
+    targetPartyPoolName: undefined,
     utilityUnits:
       expenseType === 'Utilities' && Number(input.utilityUnits) > 0
         ? Number(Number(input.utilityUnits).toFixed(2))
@@ -3840,12 +3917,22 @@ export function deleteExpenseEntry(
   const expType = resolveExpenseType(exp);
   let restoredQty = 0;
   let restoredUnit = 'Rs.';
-  if (expType === 'Consumable Consumption' && exp.consumablePoolId && Number(exp.consumableQty) > 0) {
+  if (
+    (expType === 'Consumable Consumption' || expType === 'Wastage Expense') &&
+    exp.consumablePoolId &&
+    Number(exp.consumableQty) > 0
+  ) {
     const pool = next.rawMaterials.find(r => r.id === exp.consumablePoolId);
     restoredQty = Number(exp.consumableQty) || 0;
-    restoredUnit = exp.consumableUnit || pool?.unit || 'Ltr';
+    restoredUnit = exp.consumableUnit || pool?.unit || (expType === 'Wastage Expense' ? 'KG' : 'Ltr');
     if (pool) {
       pool.qty = Number((Number(pool.qty) + restoredQty).toFixed(3));
+    }
+    if (expType === 'Wastage Expense' && exp.targetPartyPoolId) {
+      const partyPool = next.rawMaterials.find(r => r.id === exp.targetPartyPoolId);
+      if (partyPool) {
+        partyPool.qty = Number(Math.max(0, (Number(partyPool.qty) || 0) - restoredQty).toFixed(3));
+      }
     }
   }
 

@@ -23,6 +23,7 @@ interface ItemCostRow {
   consumableRs: number;
   utilitiesRs: number;
   generalRs: number;
+  wastageCostRs: number;
   directLaborRs: number;
   totalCostRs: number;
   costPerFinishedKg: number;
@@ -68,7 +69,7 @@ interface ConsumableUtilityItemShare {
 interface ConsumableUtilitySummaryRow {
   key: string;
   name: string;
-  expenseType: 'Consumable Consumption' | 'Utilities';
+  expenseType: 'Consumable Consumption' | 'Utilities' | 'Wastage Expense';
   voucherCount: number;
   totalRs: number;
   totalQty?: number;
@@ -137,8 +138,9 @@ export function buildUnitCostReportData(
     const consumableRs = ba?.consumableAllocatedRs || 0;
     const utilitiesRs = ba?.utilitiesAllocatedRs || 0;
     const generalRs = ba?.generalAllocatedRs || 0;
+    const wastageCostRs = ba?.wastageAllocatedRs || 0;
     const directLaborRs = laborByBatchId[b.id] || 0;
-    const totalCostRs = consumableRs + utilitiesRs + generalRs + directLaborRs;
+    const totalCostRs = consumableRs + utilitiesRs + generalRs + wastageCostRs + directLaborRs;
     const qty = Number(b.qtyProduced) || 0;
     const finKg = Number(b.finishedWeightKg) || 0;
     const rawKg = Number(b.rawUsedKg) || 0;
@@ -160,6 +162,7 @@ export function buildUnitCostReportData(
         consumableRs: 0,
         utilitiesRs: 0,
         generalRs: 0,
+        wastageCostRs: 0,
         directLaborRs: 0,
         totalCostRs: 0,
         costPerFinishedKg: 0,
@@ -177,6 +180,7 @@ export function buildUnitCostReportData(
     row.consumableRs += consumableRs;
     row.utilitiesRs += utilitiesRs;
     row.generalRs += generalRs;
+    row.wastageCostRs += wastageCostRs;
     row.directLaborRs += directLaborRs;
     row.totalCostRs += totalCostRs;
 
@@ -192,6 +196,7 @@ export function buildUnitCostReportData(
       consumableRs,
       utilitiesRs,
       generalRs,
+      wastageCostRs,
       directLaborRs,
       totalCostRs,
       costPerFinishedKg: finKg > 0 ? totalCostRs / finKg : 0,
@@ -219,8 +224,10 @@ export function buildUnitCostReportData(
   const totalConsumableRs = itemRows.reduce((s, r) => s + r.consumableRs, 0);
   const totalUtilitiesRs = itemRows.reduce((s, r) => s + r.utilitiesRs, 0);
   const totalGeneralRs = itemRows.reduce((s, r) => s + r.generalRs, 0);
+  const totalWastageCostRs = itemRows.reduce((s, r) => s + r.wastageCostRs, 0);
   const totalLaborRs = itemRows.reduce((s, r) => s + r.directLaborRs, 0);
-  const grandTotalCost = totalConsumableRs + totalUtilitiesRs + totalGeneralRs + totalLaborRs;
+  const grandTotalCost =
+    totalConsumableRs + totalUtilitiesRs + totalGeneralRs + totalWastageCostRs + totalLaborRs;
 
   // Expense & consumable contribution rows for filtered batches
   const expenseRows: ExpenseContributionRow[] = [];
@@ -280,7 +287,7 @@ export function buildUnitCostReportData(
     {
       key: string;
       name: string;
-      expenseType: 'Consumable Consumption' | 'Utilities';
+      expenseType: 'Consumable Consumption' | 'Utilities' | 'Wastage Expense';
       voucherCount: number;
       totalRs: number;
       totalQty: number;
@@ -294,16 +301,23 @@ export function buildUnitCostReportData(
   (state.expenses || []).forEach(ex => {
     const info = allocations.byExpenseId[ex.id];
     if (!info || info.status !== 'Allocated') return;
-    if (info.expenseType !== 'Consumable Consumption' && info.expenseType !== 'Utilities') return;
+    if (
+      info.expenseType !== 'Consumable Consumption' &&
+      info.expenseType !== 'Utilities' &&
+      info.expenseType !== 'Wastage Expense'
+    ) {
+      return;
+    }
     const matchedShares = info.batchShares.filter(bs => batchIdSet.has(bs.batchId));
     if (matchedShares.length === 0) return;
 
-    const isCons = info.expenseType === 'Consumable Consumption';
+    const isCons = info.expenseType === 'Consumable Consumption' || info.expenseType === 'Wastage Expense';
+    const isWastage = info.expenseType === 'Wastage Expense';
     const hasConsQty = Boolean(isCons && info.totalConsumableQty && info.totalConsumableQty > 0);
     const hasUtilUnits = Boolean(!isCons && info.totalUtilityUnits && info.totalUtilityUnits > 0);
     const hasQty = hasConsQty || hasUtilUnits;
     const qtyUnit = hasConsQty
-      ? info.consumableUnit || ex.consumableUnit || 'Ltr'
+      ? info.consumableUnit || ex.consumableUnit || (isWastage ? 'KG' : 'Ltr')
       : hasUtilUnits
         ? info.utilityUnitLabel || ex.utilityUnitLabel || 'kWh'
         : '';
@@ -402,8 +416,13 @@ export function buildUnitCostReportData(
       };
     })
     .sort((a, b) => {
+      const order: Record<string, number> = {
+        'Consumable Consumption': 0,
+        'Wastage Expense': 1,
+        Utilities: 2
+      };
       if (a.expenseType !== b.expenseType) {
-        return a.expenseType === 'Consumable Consumption' ? -1 : 1;
+        return (order[a.expenseType] ?? 9) - (order[b.expenseType] ?? 9);
       }
       return b.totalRs - a.totalRs;
     });
@@ -419,6 +438,7 @@ export function buildUnitCostReportData(
     totalConsumableRs,
     totalUtilitiesRs,
     totalGeneralRs,
+    totalWastageCostRs,
     totalLaborRs,
     grandTotalCost,
     avgCostPerFinishedKg: totalFinishedKg > 0 ? grandTotalCost / totalFinishedKg : 0,
@@ -638,6 +658,9 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                     <th className="px-4 py-2.5 font-semibold text-right">Qty (Pcs)</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Fin. Wt (kg)</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Consumables</th>
+                    {report.totalWastageCostRs > 0 && (
+                      <th className="px-4 py-2.5 font-semibold text-right">Wastage Exp.</th>
+                    )}
                     <th className="px-4 py-2.5 font-semibold text-right">Utilities &amp; OH</th>
                     {report.totalLaborRs > 0 && (
                       <th className="px-4 py-2.5 font-semibold text-right">Labor</th>
@@ -668,6 +691,11 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-amber-800">
                         {fmtCurr(r.consumableRs)}
                       </td>
+                      {report.totalWastageCostRs > 0 && (
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-rose-800">
+                          {fmtCurr(r.wastageCostRs)}
+                        </td>
+                      )}
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
                         {fmtCurr(r.utilitiesRs + r.generalRs)}
                       </td>
@@ -705,6 +733,11 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-amber-900">
                       {fmtCurr(report.totalConsumableRs)}
                     </td>
+                    {report.totalWastageCostRs > 0 && (
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-rose-900">
+                        {fmtCurr(report.totalWastageCostRs)}
+                      </td>
+                    )}
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                       {fmtCurr(report.totalUtilitiesRs + report.totalGeneralRs)}
                     </td>
@@ -730,7 +763,7 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
           <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-sm text-slate-900">
-                2. Consumables &amp; Utilities Cost per {basisShortUnit}
+                2. Consumables, Wastage &amp; Utilities Cost per {basisShortUnit}
               </div>
               <div className="text-[11px] text-slate-600">
                 {basisBaseName}:{' '}
@@ -756,14 +789,14 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
             {report.consumptionBreakdown.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                 <Info className="w-4 h-4 text-slate-400" />
-                <span>No consumable or utility expenses are allocated to these production batches yet.</span>
+                <span>No consumable, wastage, or utility expenses are allocated to these production batches yet.</span>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                     <tr>
-                      <th className="px-5 py-2.5 font-semibold">Consumable / Utility</th>
+                      <th className="px-5 py-2.5 font-semibold">Consumable / Wastage / Utility</th>
                       <th className="px-5 py-2.5 font-semibold text-right">Total Used</th>
                       <th className="px-5 py-2.5 font-semibold text-right">Total Cost</th>
                       <th className="px-5 py-2.5 font-semibold text-right">Avg Qty / {basisShortUnit}</th>
@@ -781,14 +814,28 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                           <td className="px-5 py-3">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-semibold text-slate-900">{row.name}</span>
+                              {row.expenseType === 'Wastage Expense' && (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                  WASTAGE
+                                </span>
+                              )}
                               {row.allocationBases.includes('By Machine Hours (Shifts)') && (
                                 <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
                                   MACHINE HRS
                                 </span>
                               )}
+                              {row.allocationBases.includes('By Wastage Weight (kg)') && (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                  WASTAGE WT
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              {row.expenseType === 'Consumable Consumption' ? 'Consumable' : 'Utility'}
+                              {row.expenseType === 'Consumable Consumption'
+                                ? 'Consumable'
+                                : row.expenseType === 'Wastage Expense'
+                                  ? 'Wastage Expense'
+                                  : 'Utility'}
                               {row.voucherCount > 1 ? ` · ${row.voucherCount} vouchers` : ''}
                               {row.expenseType === 'Utilities' && row.totalQty && row.qtyUnit && (
                                 <span className="text-indigo-700 font-mono">
@@ -800,7 +847,11 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                               )}
                             </div>
                           </td>
-                          <td className="px-5 py-3 text-right font-mono tabular-nums font-semibold text-amber-900">
+                          <td
+                            className={`px-5 py-3 text-right font-mono tabular-nums font-semibold ${
+                              row.expenseType === 'Wastage Expense' ? 'text-rose-900' : 'text-amber-900'
+                            }`}
+                          >
                             {row.totalQty !== undefined && row.qtyUnit
                               ? formatQtySmart(row.totalQty, row.qtyUnit)
                               : '—'}
@@ -821,10 +872,10 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                   <tfoot className="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
                     <tr>
                       <td colSpan={2} className="px-5 py-3">
-                        Total Consumables &amp; Utilities
+                        Total Consumables, Wastage &amp; Utilities
                       </td>
                       <td className="px-5 py-3 text-right font-mono tabular-nums">
-                        {fmtCurr(report.totalConsumableRs + report.totalUtilitiesRs)}
+                        {fmtCurr(report.totalConsumableRs + report.totalWastageCostRs + report.totalUtilitiesRs)}
                       </td>
                       <td className="px-5 py-3 text-right text-[11px] font-normal text-slate-500 font-mono">
                         Base: {basisBaseFormatted}
@@ -833,7 +884,8 @@ export const UnitCostReportSection: React.FC<UnitCostReportSectionProps> = ({ st
                         Rs.{' '}
                         {fmtNum(
                           basisBaseValue > 0
-                            ? (report.totalConsumableRs + report.totalUtilitiesRs) / basisBaseValue
+                            ? (report.totalConsumableRs + report.totalWastageCostRs + report.totalUtilitiesRs) /
+                                basisBaseValue
                             : 0,
                           2
                         )}

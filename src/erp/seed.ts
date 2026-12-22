@@ -583,6 +583,8 @@ export function getDefaultState(): ERPState {
       {
         id: 'EXP-001',
         date: '2026-12-04',
+        periodFrom: '2026-12-01',
+        periodTo: '2026-12-31',
         expenseType: 'Utilities',
         isAllocatedToProduction: true,
         category: 'Electricity / Power',
@@ -595,6 +597,8 @@ export function getDefaultState(): ERPState {
       {
         id: 'EXP-002',
         date: '2026-12-06',
+        periodFrom: '2026-12-01',
+        periodTo: '2026-12-31',
         expenseType: 'General',
         isAllocatedToProduction: true,
         category: 'Repairs & Maintenance',
@@ -928,7 +932,12 @@ export function normalizeState(rawState: Partial<ERPState> | null | undefined): 
   const seenExpCatNames = new Set(merged.expenseCategories.map(c => c.name.toLowerCase()));
   (merged.expenses || []).forEach(ex => {
     const catName = String(ex.category || '').trim();
-    if (catName && ex.expenseType !== 'Consumable Consumption' && !seenExpCatNames.has(catName.toLowerCase())) {
+    if (
+      catName &&
+      ex.expenseType !== 'Consumable Consumption' &&
+      ex.expenseType !== 'Wastage Expense' &&
+      !seenExpCatNames.has(catName.toLowerCase())
+    ) {
       seenExpCatNames.add(catName.toLowerCase());
       const inferred = inferCategoryExpenseType(catName);
       expCatTypeMap.set(catName.toLowerCase(), inferred);
@@ -946,11 +955,16 @@ export function normalizeState(rawState: Partial<ERPState> | null | undefined): 
   merged.expenses = (merged.expenses || []).map(ex => {
     const catLower = String(ex.category || '').trim().toLowerCase();
     const resolvedType =
-      ex.expenseType === 'General' || ex.expenseType === 'Utilities' || ex.expenseType === 'Consumable Consumption'
+      ex.expenseType === 'General' ||
+      ex.expenseType === 'Utilities' ||
+      ex.expenseType === 'Consumable Consumption' ||
+      ex.expenseType === 'Wastage Expense'
         ? ex.expenseType
-        : ex.consumablePoolId || catLower === 'consumable consumption'
-          ? 'Consumable Consumption'
-          : expCatTypeMap.get(catLower) || inferCategoryExpenseType(catLower);
+        : catLower === 'wastage expense'
+          ? 'Wastage Expense'
+          : ex.consumablePoolId || catLower === 'consumable consumption'
+            ? 'Consumable Consumption'
+            : expCatTypeMap.get(catLower) || inferCategoryExpenseType(catLower);
     const isAlloc =
       typeof ex.isAllocatedToProduction === 'boolean'
         ? ex.isAllocatedToProduction

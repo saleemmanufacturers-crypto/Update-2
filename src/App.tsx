@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -25,7 +24,6 @@ import {
   Layers,
   LayoutDashboard,
   Lock,
-  LogOut,
   Menu,
   Package,
   Pencil,
@@ -94,20 +92,16 @@ import type {
 } from './erp/types';
 import { isSystemBlank, nextId } from './erp/utils';
 import {
-  auth,
   authFetch,
   clearGoogleAccessToken,
   connectGoogleSheets,
-  getGoogleAccessToken,
-  logOut,
-  signInWithGoogle
+  getGoogleAccessToken
 } from './lib/firebase';
 import { ConfigurationsView } from './erp/views/ConfigurationsView';
 import { DashboardView } from './erp/views/DashboardView';
 import { ExpensesView, PayrollView } from './erp/views/ExpensesPayrollViews';
 import {
   GoogleSheetsBackupView,
-  GoogleSignInButton,
   type SheetsMetaState
 } from './erp/views/GoogleSheetsBackupView';
 import {
@@ -115,7 +109,8 @@ import {
   ConsumablesInventoryView,
   FinishedGoodsView,
   RawMaterialsView,
-  TradingItemsView
+  TradingItemsView,
+  WastageReplacementInventoryView
 } from './erp/views/InventoryViews';
 import {
   CashBanksView,
@@ -168,6 +163,13 @@ const NAV_ITEMS: NavItem[] = [
     section: 'Operations',
     subtitle: 'Furnace oils, lube oils, crucibles & tooling pools allocated by production weight',
     icon: Droplets
+  },
+  {
+    id: 'wastage_replacement',
+    label: 'Wastage Replacement',
+    section: 'Operations',
+    subtitle: 'Zero-wastage expected party stock & factory replacement metal asset pools',
+    icon: RotateCcw
   },
   {
     id: 'finished_goods',
@@ -304,12 +306,26 @@ const NAV_ITEMS: NavItem[] = [
   }
 ];
 
-const INVENTORY_ROUTES: RouteId[] = ['raw_materials', 'consumable_inventory', 'finished_goods', 'trading_items'];
+const INVENTORY_ROUTES: RouteId[] = [
+  'raw_materials',
+  'consumable_inventory',
+  'wastage_replacement',
+  'finished_goods',
+  'trading_items'
+];
+
+interface LocalUser {
+  uid: string;
+  email: string;
+}
+
+const LOCAL_USER: LocalUser = {
+  uid: 'local-default',
+  email: 'Local Workspace',
+};
 
 export default function App() {
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authUser] = useState<LocalUser>(LOCAL_USER);
   const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(() => getGoogleAccessToken());
   const [sheetsMeta, setSheetsMeta] = useState<SheetsMetaState>({ spreadsheetId: null, lastBackupAt: null });
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
@@ -415,6 +431,9 @@ export default function App() {
   const [selectedFinishedGoodPoolId, setSelectedFinishedGoodPoolId] = useState<string>('');
   const [prodSubTab, setProdSubTab] = useState<'batches' | 'consumables' | undefined>(undefined);
   const [prodConsumablePoolId, setProdConsumablePoolId] = useState<string>('');
+  const [expensesSubTab, setExpensesSubTab] = useState<'general' | 'consumables' | 'wastage' | 'record' | 'allocate' | undefined>(undefined);
+  const [expConsumablePoolId, setExpConsumablePoolId] = useState<string>('');
+  const [expTargetPartyPoolId, setExpTargetPartyPoolId] = useState<string>('');
   const [materialLedgerReturn, setMaterialLedgerReturn] = useState<{
     route: RouteId;
     subTab?: ConfigSubTab;
@@ -619,51 +638,6 @@ export default function App() {
     };
   }, [bizMenuOpen]);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, user => {
-      setAuthUser(user);
-      setAuthLoading(false);
-      if (!user) {
-        clearGoogleAccessToken();
-        setGoogleAccessToken(null);
-        setSheetsMeta({ spreadsheetId: null, lastBackupAt: null });
-        setHasLoadedWorkspace(false);
-        setPendingUpload(false);
-        setWorkspaceError(null);
-        setBizMenuOpen(false);
-        setBusinesses([{ id: 'default', name: 'Saleem Industry', subtitle: 'Factory 1', createdAt: '' }]);
-        setActiveBizId('default');
-        activeBizIdRef.current = 'default';
-        bizRevisionsRef.current = {};
-        businessesLoadedRef.current = false;
-        bizStateCacheRef.current = {};
-        setBizSecurity({ configured: false, source: 'none', loaded: false });
-        setBizModal(m => ({ ...m, open: false, password: '', error: '' }));
-        setDeleteBizModal({ open: false, biz: null, password: '', showPassword: false, deleting: false, error: '' });
-        setPwModal({
-          open: false,
-          mode: 'setup',
-          currentPassword: '',
-          newPassword: '',
-          confirmPassword: '',
-          showPasswords: false,
-          saving: false,
-          error: '',
-          pendingAction: null
-        });
-        const preservedLocal = loadERPState();
-        stateRef.current = preservedLocal;
-        localRevisionRef.current = 0;
-        skipNextSaveRef.current = true;
-        setState(preservedLocal);
-        setHasSavedOriginal(Boolean(loadOriginalState()));
-      } else {
-        setGoogleAccessToken(getGoogleAccessToken());
-      }
-    });
-    return unsubscribe;
-  }, []);
-
   const uploadOriginalOnline = async (snapshot: ERPState, bizId: string = activeBizIdRef.current): Promise<void> => {
     try {
       await authFetch('/api/erp/original-state', {
@@ -697,7 +671,7 @@ export default function App() {
   };
 
   const loadWorkspace = async (
-    user: User,
+    user: LocalUser,
     requestedBizId?: string,
     options?: { forceWizard?: boolean }
   ) => {
@@ -1039,17 +1013,6 @@ export default function App() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, authUser, hasLoadedWorkspace]);
-
-  const handleSignIn = async () => {
-    setAuthError(null);
-    try {
-      const result = await signInWithGoogle();
-      setGoogleAccessToken(result.accessToken);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Sign-in could not be completed. Please try again.';
-      setAuthError(msg);
-    }
-  };
 
   const handleConnectGoogleSheets = async (): Promise<string | null> => {
     const token = await connectGoogleSheets();
@@ -1421,16 +1384,6 @@ export default function App() {
     }
   };
 
-  const handleSignOut = async () => {
-    try {
-      clearGoogleAccessToken();
-      setGoogleAccessToken(null);
-      await logOut();
-    } catch {
-      showToast('Could not sign out right now.', 'error');
-    }
-  };
-
   const showToast = (message: string, type: ToastType = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setToasts(prev => [...prev, { id, message, type }]);
@@ -1526,6 +1479,15 @@ export default function App() {
     setProdSubTab('consumables');
     setProdConsumablePoolId(poolId);
     setActiveRoute('production');
+    setSidebarOpen(false);
+  };
+
+  const handleOpenWastageExpense = (poolId?: string, targetPartyPoolId?: string) => {
+    setWizardMode(false);
+    setExpensesSubTab('wastage');
+    setExpConsumablePoolId(poolId || '');
+    setExpTargetPartyPoolId(targetPartyPoolId || '');
+    setActiveRoute('expenses');
     setSidebarOpen(false);
   };
 
@@ -1807,48 +1769,11 @@ export default function App() {
   const sections = ['Operations', 'Financials', 'Ledgers & Cash', 'Analytics & Masters'];
   const quickItem = quickPopupItemCode ? state.items.find(i => i.code === quickPopupItemCode) || null : null;
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-700">
-        <div className="text-sm font-semibold">Loading FoundryCast ERP...</div>
-      </div>
-    );
-  }
-
-  if (!authUser) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="p-2.5 rounded-xl bg-slatebrand-700 text-white">
-              <Factory className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-extrabold text-slate-900">FoundryCast ERP</h1>
-              <p className="text-xs text-slate-500">Die-Casting &amp; Job-Work Accounting Suite</p>
-            </div>
-          </div>
-
-          {authError && (
-            <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
-              {authError}
-            </div>
-          )}
-
-          <div className="flex justify-center">
-            <GoogleSignInButton onClick={handleSignIn} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   if (workspaceLoading && !hasLoadedWorkspace) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-700">
         <div className="bg-white border border-slate-200 rounded-xl px-6 py-5 shadow-xs text-center">
           <div className="text-sm font-bold text-slate-900">Opening your business workspace...</div>
-          <div className="text-xs text-slate-500 mt-1">{authUser.email}</div>
         </div>
       </div>
     );
@@ -1867,13 +1792,6 @@ export default function App() {
               className="px-4 py-2 text-xs font-semibold text-white bg-slatebrand-700 hover:bg-slatebrand-800 rounded-lg"
             >
               Retry
-            </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-            >
-              Sign Out
             </button>
           </div>
         </div>
@@ -2195,17 +2113,9 @@ export default function App() {
         </nav>
 
         <div className="px-3 py-3 border-t border-slatebrand-900 bg-slatebrand-950/80">
-          <div className="text-[11px] text-slatebrand-300 truncate px-1 mb-2" title={authUser.email || ''}>
+          <div className="text-[11px] text-slatebrand-300 truncate px-1" title={authUser.email}>
             {authUser.email}
           </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-slatebrand-900 hover:bg-slatebrand-800 transition"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
         </div>
       </aside>
 
@@ -2627,6 +2537,15 @@ export default function App() {
                   }
                 />
               )}
+              {activeRoute === 'wastage_replacement' && (
+                <WastageReplacementInventoryView
+                  state={state}
+                  updateState={commitState}
+                  onNavigate={handleNavigate}
+                  showToast={showToast}
+                  onOpenWastageExpense={handleOpenWastageExpense}
+                />
+              )}
               {activeRoute === 'audit' && (
                 <AuditView
                   state={state}
@@ -2660,7 +2579,20 @@ export default function App() {
                 <PurchasesView state={state} setState={commitState} onNavigate={handleNavigate} onNotify={showToast} />
               )}
               {activeRoute === 'expenses' && (
-                <ExpensesView state={state} setState={commitState} onNavigate={handleNavigate} onNotify={showToast} />
+                <ExpensesView
+                  state={state}
+                  setState={commitState}
+                  onNavigate={handleNavigate}
+                  onNotify={showToast}
+                  initialSubTab={expensesSubTab}
+                  preselectedConsumablePoolId={expConsumablePoolId}
+                  preselectedTargetPartyPoolId={expTargetPartyPoolId}
+                  onConsumeNavigationHandled={() => {
+                    setExpensesSubTab(undefined);
+                    setExpConsumablePoolId('');
+                    setExpTargetPartyPoolId('');
+                  }}
+                />
               )}
               {activeRoute === 'payroll' && (
                 <PayrollView

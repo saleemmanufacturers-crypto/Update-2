@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Layers, PackagePlus, Pencil, Plus, PlusCircle, Scale, ShieldAlert, Trash2, X } from 'lucide-react';
 import { EmptySetupBanner, ExportButtons, FilterBar, NumericInput } from '../components/SharedUI';
 import { postPurchaseEntry, postSaleEntry, updatePurchaseEntry, updateSaleEntry } from '../actions';
-import { getDefaultStandard, isConsumablePool } from '../engine';
+import { getDefaultStandard, isConsumablePool, isWastageReplacementPool } from '../engine';
 import type { ConfigSubTab, ERPState, OwnershipType, PurchaseRecord, RouteId, SaleRecord, ToastType } from '../types';
 import { downloadSpreadsheet, fmtCurr, fmtNum, matchesDateRange, matchesSearch } from '../utils';
 
@@ -1570,7 +1570,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
   const today = new Date().toISOString().slice(0, 10);
   const [date, setDate] = useState(today);
   const [ownershipType, setOwnershipType] = useState<OwnershipType>('Own Material');
-  const [category, setCategory] = useState<'Raw Material' | 'Consumables' | 'Trading Item'>('Raw Material');
+  const [category, setCategory] = useState<'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item'>('Raw Material');
   const [vendorOrParty, setVendorOrParty] = useState(state.vendors[0]?.name || '');
   const [materialSelection, setMaterialSelection] = useState(state.rawMaterials[0]?.id || '__NEW__');
   const [customMaterialName, setCustomMaterialName] = useState('');
@@ -1585,7 +1585,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
     id: string;
     date: string;
     ownershipType: OwnershipType;
-    category: 'Raw Material' | 'Consumables' | 'Trading Item';
+    category: 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item';
     vendorOrParty: string;
     materialSelection: string;
     unit: string;
@@ -1615,7 +1615,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
     return state.rawMaterials.filter(r => {
       if (r.ownershipType !== ownershipType) return false;
       const isCons = isConsumablePool(state, r);
-      return category === 'Consumables' ? isCons : !isCons;
+      const isWastageRepl = isWastageReplacementPool(r);
+      if (category === 'Wastage Replacement') return isWastageRepl;
+      if (category === 'Consumables') return isCons;
+      return !isCons && !isWastageRepl;
     });
   }, [state, ownershipType, category]);
 
@@ -1837,12 +1840,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
               <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
               <select
                 value={category}
-                onChange={e => setCategory(e.target.value as 'Raw Material' | 'Consumables' | 'Trading Item')}
+                onChange={e => setCategory(e.target.value as 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item')}
                 disabled={ownershipType === 'Party Material'}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
               >
                 <option value="Raw Material">Raw Material</option>
                 <option value="Consumables">Consumables</option>
+                <option value="Wastage Replacement">Wastage Replacement (Asset Pool)</option>
                 <option value="Trading Item">Trading Item (Resale Stock)</option>
               </select>
             </div>
@@ -1854,7 +1858,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                     ? 'Trading Item (Adds to Trading / Finished Stock)'
                     : category === 'Consumables'
                       ? 'Consumable Stock Pool'
-                      : 'Raw Material Stock Pool'}
+                      : category === 'Wastage Replacement'
+                        ? 'Wastage Replacement Asset Pool'
+                        : 'Raw Material Stock Pool'}
                 </label>
                 {category === 'Trading Item' && (
                   <button
@@ -1895,7 +1901,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                     </option>
                   ))}
                   <option value="__NEW__">
-                    {category === 'Consumables' ? '+ Create New Consumable Pool...' : '+ Create New Raw Material Pool...'}
+                    {category === 'Consumables'
+                      ? '+ Create New Consumable Pool...'
+                      : category === 'Wastage Replacement'
+                        ? '+ Create New Wastage Replacement Pool...'
+                        : '+ Create New Raw Material Pool...'}
                   </option>
                 </select>
               )}
@@ -2036,7 +2046,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
           onReset={() => setFilters({ dateFrom: '', dateTo: '', ownershipType: 'All', category: 'All', search: '' })}
           selects={[
             { field: 'ownershipType', label: 'Ownership', options: ['All', 'Own Material', 'Party Material'] },
-            { field: 'category', label: 'Category', options: ['All', 'Raw Material', 'Consumables', 'Trading Item'] }
+            { field: 'category', label: 'Category', options: ['All', 'Raw Material', 'Consumables', 'Wastage Replacement', 'Trading Item'] }
           ]}
           searchPlaceholder="Search ID, vendor/party, material..."
           totalCount={state.purchases.length}
@@ -2100,7 +2110,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                       <button
                         type="button"
                         onClick={() => {
-                          const cat = (p.category as 'Raw Material' | 'Consumables' | 'Trading Item') || 'Raw Material';
+                          const cat = (p.category as 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item') || 'Raw Material';
                           const sel =
                             cat === 'Trading Item'
                               ? p.materialId ||
@@ -2152,7 +2162,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
             : state.rawMaterials.filter(r => {
                 if (r.ownershipType !== d.ownershipType) return false;
                 const isCons = isConsumablePool(state, r);
-                return d.category === 'Consumables' ? isCons : !isCons;
+                const isWastageRepl = isWastageReplacementPool(r);
+                if (d.category === 'Wastage Replacement') return isWastageRepl;
+                if (d.category === 'Consumables') return isCons;
+                return !isCons && !isWastageRepl;
               });
         const editTotal = d.ownershipType === 'Party Material' ? 0 : (Number(d.qty) || 0) * (Number(d.rate) || 0);
 
@@ -2227,9 +2240,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                             ? state.customers[0]?.name || ''
                             : state.vendors[0]?.name || '';
                         const nextCat = nextOwn === 'Party Material' ? 'Raw Material' : d.category;
-                        const nextPool = state.rawMaterials.find(
-                          r => r.ownershipType === nextOwn && (nextCat === 'Consumables' ? isConsumablePool(state, r) : !isConsumablePool(state, r))
-                        );
+                        const nextPool = state.rawMaterials.find(r => {
+                          if (r.ownershipType !== nextOwn) return false;
+                          const isCons = isConsumablePool(state, r);
+                          const isWastageRepl = isWastageReplacementPool(r);
+                          if (nextCat === 'Wastage Replacement') return isWastageRepl;
+                          if (nextCat === 'Consumables') return isCons;
+                          return !isCons && !isWastageRepl;
+                        });
                         setEditPurchaseDraft(prev =>
                           prev
                             ? {
@@ -2274,14 +2292,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                       value={d.category}
                       disabled={d.ownershipType === 'Party Material'}
                       onChange={e => {
-                        const nextCat = e.target.value as 'Raw Material' | 'Consumables' | 'Trading Item';
+                        const nextCat = e.target.value as 'Raw Material' | 'Consumables' | 'Wastage Replacement' | 'Trading Item';
                         const nextSel =
                           nextCat === 'Trading Item'
                             ? tradingItems[0]?.code || ''
                             : state.rawMaterials.find(r => {
                                 if (r.ownershipType !== d.ownershipType) return false;
                                 const isCons = isConsumablePool(state, r);
-                                return nextCat === 'Consumables' ? isCons : !isCons;
+                                const isWastageRepl = isWastageReplacementPool(r);
+                                if (nextCat === 'Wastage Replacement') return isWastageRepl;
+                                if (nextCat === 'Consumables') return isCons;
+                                return !isCons && !isWastageRepl;
                               })?.id || '';
                         setEditPurchaseDraft(prev =>
                           prev ? { ...prev, category: nextCat, materialSelection: nextSel } : prev
@@ -2291,6 +2312,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({ state, setState, o
                     >
                       <option value="Raw Material">Raw Material</option>
                       <option value="Consumables">Consumables</option>
+                      <option value="Wastage Replacement">Wastage Replacement</option>
                       <option value="Trading Item">Trading Item</option>
                     </select>
                   </div>

@@ -20,6 +20,7 @@ import {
   getStandardProcessLabels,
   groupPendingPayrollsByOperator,
   isConsumablePool,
+  isWastageReplacementPool,
   matchesBatchRef,
   previewConsumableAllocation
 } from '../engine';
@@ -59,7 +60,9 @@ export const ProductionView: React.FC<ProductionViewProps> = ({
   const [showBatchForm, setShowBatchForm] = useState(true);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
 
-  const kgRawMaterials = state.rawMaterials.filter(r => r.unit === 'KG' && !isConsumablePool(state, r));
+  const kgRawMaterials = state.rawMaterials.filter(
+    r => r.unit === 'KG' && !isConsumablePool(state, r) && !isWastageReplacementPool(r)
+  );
   const consumablePools = useMemo(
     () => (state.rawMaterials || []).filter(r => isConsumablePool(state, r)),
     [state]

@@ -22,7 +22,8 @@ import {
 import {
   computeFinancials,
   computeFinishedGoodsLedgers,
-  computeMaterialLedgers
+  computeMaterialLedgers,
+  computePeriodProfitAndLoss
 } from '../engine';
 import { buildUnitCostReportData, UnitCostReportSection } from '../components/UnitCostReportSection';
 import type { ConfigSubTab, ERPState, PaymentRecord, ReceiptRecord, ReportId, RouteId, ToastType } from '../types';
@@ -2430,7 +2431,53 @@ export const ReportsView: React.FC<{
 }> = ({ state, onNotify }) => {
   const [activeReport, setActiveReport] = useState<ReportId>('RPT-01');
   const [stdId, setStdId] = useState('');
+  const [pnlFrom, setPnlFrom] = useState('');
+  const [pnlTo, setPnlTo] = useState('');
+  const [pnlUseGrossUp, setPnlUseGrossUp] = useState(false);
   const fin = useMemo(() => computeFinancials(state), [state]);
+  const pnl = useMemo(
+    () => computePeriodProfitAndLoss(state, pnlFrom, pnlTo, { useGrossUpWastage: pnlUseGrossUp }),
+    [state, pnlFrom, pnlTo, pnlUseGrossUp]
+  );
+
+  const applyPnlPreset = (preset: 'all' | 'thisMonth' | 'lastMonth' | 'h1' | 'h2' | 'thisYear') => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    if (preset === 'all') {
+      setPnlFrom('');
+      setPnlTo('');
+      return;
+    }
+    if (preset === 'thisMonth') {
+      const end = new Date(y, m, 0).getDate();
+      setPnlFrom(`${y}-${pad(m)}-01`);
+      setPnlTo(`${y}-${pad(m)}-${pad(end)}`);
+      return;
+    }
+    if (preset === 'lastMonth') {
+      const prevEndDate = new Date(y, m - 1, 0);
+      const py = prevEndDate.getFullYear();
+      const pm = prevEndDate.getMonth() + 1;
+      const pd = prevEndDate.getDate();
+      setPnlFrom(`${py}-${pad(pm)}-01`);
+      setPnlTo(`${py}-${pad(pm)}-${pad(pd)}`);
+      return;
+    }
+    if (preset === 'h1') {
+      setPnlFrom(`${y}-01-01`);
+      setPnlTo(`${y}-06-30`);
+      return;
+    }
+    if (preset === 'h2') {
+      setPnlFrom(`${y}-07-01`);
+      setPnlTo(`${y}-12-31`);
+      return;
+    }
+    setPnlFrom(`${y}-01-01`);
+    setPnlTo(`${y}-12-31`);
+  };
 
   const { ownRawVal, ownFgVal, loanRec } = useMemo(() => computeOwnInventoryValuation(state), [state]);
   const totalAssets = fin.totalCashBank + fin.totalReceivables + ownRawVal + ownFgVal + loanRec;
@@ -2454,27 +2501,32 @@ export const ReportsView: React.FC<{
       downloadSpreadsheet(
         'RPT01_Profit_And_Loss',
         'Profit and Loss',
-        ['Line Item', 'Amount (Rs.)'],
+        ['Line Item', 'Actual (Rs.)', 'Budgeted / Est. (Rs.)', 'Variance (Rs.)'],
         [
-          ['Job-Work Labor Revenue', fin.jobWorkRevenue],
-          ['Own Material Sale Revenue', fin.ownMaterialRevenue],
-          ['Total Revenue', fin.totalRevenue],
-          ['Own Metal Consumed', fin.ownMetalConsumedCost],
-          ['Production Consumables (incl. Consumable Expenses)', fin.productionConsumablesCost],
-          ['  - Recorded Consumable Expenses', fin.consumableExpenseTotal],
-          ['Tank/Stock Variance Adj.', fin.consumptionVarianceCost],
-          ['Direct Labor (Paid)', fin.directLaborTotal],
-          ['Factory Overheads (Allocated General & Utilities)', fin.factoryOverheadTotal],
-          ['Total COGS', fin.totalCOGS],
-          ['Gross Profit', fin.grossProfit],
-          ['Direct Selling Expenses (Unallocated)', fin.sellingExpenseTotal],
-          ['General & Utilities Admin Expenses (Unallocated)', fin.adminExpenseTotal],
-          ['Net Profit', fin.netProfit],
-          ['Memo: General Expenses (Total Recorded)', fin.generalExpenseTotal],
-          ['Memo: Utilities Expenses (Total Recorded)', fin.utilitiesExpenseTotal],
-          ['Memo: Consumable Expenses (Total Recorded)', fin.consumableExpenseTotal],
-          ['Memo: Allocated to Production (Unit Costing Only)', fin.allocatedExpensesTotal],
-          ['Memo: Unallocated Expenses', fin.unallocatedExpensesTotal]
+          ['Period', pnlFrom || 'All Time', pnlTo || 'All Time', pnlUseGrossUp ? 'Gross-Up Wastage' : 'Net Gap Wastage'],
+          ['Job-Work Labor Revenue', pnl.jobWorkRevenue, pnl.jobWorkRevenue, 0],
+          ['Own Material Sale Revenue', pnl.ownMaterialRevenue, pnl.ownMaterialRevenue, 0],
+          ['Total Revenue', pnl.totalRevenue, pnl.totalRevenue, 0],
+          ['Own Metal Consumed', pnl.ownMetalConsumedCost, pnl.ownMetalConsumedCost, 0],
+          ['Production Consumables (incl. Consumable Expenses)', pnl.productionConsumablesCost, pnl.productionConsumablesCost, 0],
+          ['  - Recorded Consumable Expenses', pnl.recordedConsumableExpenseTotal, pnl.recordedConsumableExpenseTotal, 0],
+          ['Wastage Expense (Replacement / Est. Provision)', pnl.actualWastageExpense, pnl.budgetedWastageExpense, pnl.wastageVarianceRs],
+          ['  - Est. Unreplenished Wastage Provision', 0, pnl.estimatedWastageProvisionRs, -pnl.estimatedWastageProvisionRs],
+          ['Physical Stock / Dip-Stick Variance Adj.', pnl.consumptionVarianceCost, pnl.consumptionVarianceCost, 0],
+          ['Direct Labor (Paid)', pnl.directLaborTotal, pnl.directLaborTotal, 0],
+          ['Factory Overheads (Allocated General & Utilities)', pnl.factoryOverheadTotal, pnl.factoryOverheadTotal, 0],
+          ['Total COGS', pnl.totalCOGS, pnl.budgetedTotalCOGS, pnl.totalCOGS - pnl.budgetedTotalCOGS],
+          ['Gross Profit', pnl.grossProfit, pnl.budgetedGrossProfit, pnl.grossProfit - pnl.budgetedGrossProfit],
+          ['Direct Selling Expenses (Unallocated)', pnl.sellingExpenseTotal, pnl.sellingExpenseTotal, 0],
+          ['General & Utilities Admin Expenses (Unallocated)', pnl.adminExpenseTotal, pnl.adminExpenseTotal, 0],
+          ['Net Operating Profit', pnl.netProfit, pnl.budgetedNetProfit, pnl.netProfitVarianceRs],
+          ['Memo: General Expenses (Recorded / Prorated)', pnl.generalExpenseTotal, pnl.generalExpenseTotal, 0],
+          ['Memo: Utilities Expenses (Recorded / Prorated)', pnl.utilitiesExpenseTotal, pnl.utilitiesExpenseTotal, 0],
+          ['Memo: Consumable Expenses (Recorded / Prorated)', pnl.recordedConsumableExpenseTotal, pnl.recordedConsumableExpenseTotal, 0],
+          ['Memo: Wastage Expenses (Recorded / Prorated)', pnl.actualWastageExpense, pnl.budgetedWastageExpense, pnl.wastageVarianceRs],
+          ['Memo: Est. Unreplenished Wastage (kg)', 0, Number(pnl.estimatedWastageProvisionKg.toFixed(2)), 0],
+          ['Memo: Allocated to Production (Unit Costing Only)', pnl.allocatedExpensesTotal, pnl.allocatedExpensesTotal, 0],
+          ['Memo: Unallocated Expenses', pnl.unallocatedExpensesTotal, pnl.unallocatedExpensesTotal, 0]
         ],
         fmt,
         m => onNotify(m, 'success')
@@ -2502,7 +2554,7 @@ export const ReportsView: React.FC<{
       downloadSpreadsheet(
         'RPT06_Unit_Cost_Report',
         'Unit Cost Summary',
-        ['Item Code', 'Item Name', 'Batches', 'Qty (Pcs)', 'Finished Wt (kg)', 'Consumables (Rs.)', 'Utilities & OH (Rs.)', 'Labor (Rs.)', 'Total Cost (Rs.)', 'Cost / Finished KG', 'Cost / Pc'],
+        ['Item Code', 'Item Name', 'Batches', 'Qty (Pcs)', 'Finished Wt (kg)', 'Consumables (Rs.)', 'Wastage Expense (Rs.)', 'Utilities & OH (Rs.)', 'Labor (Rs.)', 'Total Cost (Rs.)', 'Cost / Finished KG', 'Cost / Pc'],
         uc.itemRows.map(r => [
           r.itemCode,
           r.itemName,
@@ -2510,6 +2562,7 @@ export const ReportsView: React.FC<{
           r.qtyProduced,
           Number(r.finishedKg.toFixed(2)),
           Number(r.consumableRs.toFixed(2)),
+          Number(r.wastageCostRs.toFixed(2)),
           Number((r.utilitiesRs + r.generalRs).toFixed(2)),
           Number(r.directLaborRs.toFixed(2)),
           Number(r.totalCostRs.toFixed(2)),
@@ -2573,52 +2626,226 @@ export const ReportsView: React.FC<{
           </div>
         </div>
 
-      {activeReport === 'RPT-01' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50">
-            <h3 className="text-sm font-bold text-slate-900">RPT-01 — Profit &amp; Loss Statement</h3>
-          </div>
-          <table className="w-full text-xs">
-            <tbody className="divide-y divide-slate-100">
-              <tr className="bg-slate-50 font-bold text-slate-800"><td className="px-5 py-2.5">Operating Revenue</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.totalRevenue)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Job-Work Labor Revenue</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.jobWorkRevenue)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Own Material Sales Revenue</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.ownMaterialRevenue)}</td></tr>
-              <tr className="bg-slate-50 font-bold text-slate-800"><td className="px-5 py-2.5">Cost of Goods Manufactured &amp; Sold (COGS)</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.totalCOGS)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Own Metal Consumed</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.ownMetalConsumedCost)}</td></tr>
-              <tr>
-                <td className="px-5 py-2.5 pl-8 text-slate-600">
-                  Consumables Allocated &amp; Used
-                  {fin.consumableExpenseTotal > 0 && (
-                    <span className="ml-1.5 text-[11px] text-teal-700">
-                      (incl. {fmtCurr(fin.consumableExpenseTotal)} Consumable expenses)
-                    </span>
-                  )}
-                </td>
-                <td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.productionConsumablesCost)}</td>
-              </tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Physical Stock / Dip-Stick Variance Adj.</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.consumptionVarianceCost)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Direct Production Labor (Paid)</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.directLaborTotal)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Factory Overheads (Allocated General &amp; Utilities)</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.factoryOverheadTotal)}</td></tr>
-              <tr className="bg-emerald-50 font-bold text-emerald-900"><td className="px-5 py-3">Gross Profit</td><td className="px-5 py-3 text-right font-mono">{fmtCurr(fin.grossProfit)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">Direct Selling / Dispatch Expense (Unallocated)</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.sellingExpenseTotal)}</td></tr>
-              <tr><td className="px-5 py-2.5 pl-8 text-slate-600">General &amp; Utilities Admin Expense (Unallocated)</td><td className="px-5 py-2.5 text-right font-mono">{fmtCurr(fin.adminExpenseTotal)}</td></tr>
-              <tr className="bg-slatebrand-900 text-white font-bold text-sm"><td className="px-5 py-3.5">Net Operating Profit</td><td className="px-5 py-3.5 text-right font-mono">{fmtCurr(fin.netProfit)}</td></tr>
-              <tr className="bg-slate-50">
-                <td colSpan={2} className="px-5 py-3 text-[11px] text-slate-600">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-700">
-                      Recorded Expense Breakdown: General {fmtCurr(fin.generalExpenseTotal)} · Utilities {fmtCurr(fin.utilitiesExpenseTotal)} · Consumable {fmtCurr(fin.consumableExpenseTotal)}
-                    </span>
-                    <span className="text-slate-500">
-                      Allocated to Production (for Unit Costing): <strong className="text-emerald-700">{fmtCurr(fin.allocatedExpensesTotal)}</strong> · Unallocated: <strong>{fmtCurr(fin.unallocatedExpensesTotal)}</strong> (Net Profit unchanged by allocation)
-                    </span>
+      {activeReport === 'RPT-01' && (() => {
+        const fmtVar = (val: number, type: 'cost' | 'profit') => {
+          if (Math.abs(val) < 0.01) return <span className="text-slate-400">—</span>;
+          const favorable = type === 'cost' ? val < 0 : val > 0;
+          const sign = val > 0 ? '+' : '−';
+          return (
+            <span className={favorable ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
+              {sign}{fmtCurr(Math.abs(val))}
+            </span>
+          );
+        };
+        const periodLabel = pnlFrom || pnlTo ? `${pnlFrom || 'Start'} → ${pnlTo || 'Today'}` : 'All Time';
+        const cogsVariance = pnl.totalCOGS - pnl.budgetedTotalCOGS;
+        const grossVariance = pnl.grossProfit - pnl.budgetedGrossProfit;
+
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">RPT-01 — Profit &amp; Loss Statement (Actual vs. Budgeted)</h3>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    Period: <strong className="text-slate-700">{periodLabel}</strong>
+                    {pnl.proratedVoucherCount > 0 && (
+                      <span className="ml-2 text-indigo-700 font-semibold">
+                        · {pnl.proratedVoucherCount} multi-day voucher{pnl.proratedVoucherCount === 1 ? '' : 's'} prorated
+                      </span>
+                    )}
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      )}
+                </div>
+                <label className="no-print inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={pnlUseGrossUp}
+                    onChange={e => setPnlUseGrossUp(e.target.checked)}
+                    className="rounded border-slate-300 text-slatebrand-700 focus:ring-slatebrand-500"
+                  />
+                  <span>Gross-Up Remelt Loss</span>
+                </label>
+              </div>
+
+              <div className="no-print flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-600">From</span>
+                  <input
+                    type="date"
+                    value={pnlFrom}
+                    onChange={e => setPnlFrom(e.target.value)}
+                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-600">To</span>
+                  <input
+                    type="date"
+                    value={pnlTo}
+                    onChange={e => setPnlTo(e.target.value)}
+                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1 ml-auto">
+                  {([
+                    ['all', 'All Time'],
+                    ['thisMonth', 'This Month'],
+                    ['lastMonth', 'Last Month'],
+                    ['h1', 'H1 (Jan–Jun)'],
+                    ['h2', 'H2 (Jul–Dec)'],
+                    ['thisYear', 'This Year']
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => applyPnlPreset(key)}
+                      className="px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-100 text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="px-5 py-2.5 text-left font-semibold">Line Item</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Actual (Recorded)</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Budgeted / Est.</th>
+                    <th className="px-5 py-2.5 text-right font-semibold">Variance (Act − Bud)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  <tr className="bg-slate-50 font-bold text-slate-800">
+                    <td className="px-5 py-2.5">Operating Revenue</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.totalRevenue)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.totalRevenue)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Job-Work Labor Revenue</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.jobWorkRevenue)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.jobWorkRevenue)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Own Material Sales Revenue</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.ownMaterialRevenue)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.ownMaterialRevenue)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr className="bg-slate-50 font-bold text-slate-800">
+                    <td className="px-5 py-2.5">Cost of Goods Manufactured &amp; Sold (COGS)</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.totalCOGS)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.budgetedTotalCOGS)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono">{fmtVar(cogsVariance, 'cost')}</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Own Metal Consumed</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.ownMetalConsumedCost)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.ownMetalConsumedCost)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">
+                      Consumables Allocated &amp; Used
+                      {pnl.recordedConsumableExpenseTotal > 0 && (
+                        <span className="ml-1.5 text-[11px] text-teal-700">
+                          (incl. {fmtCurr(pnl.recordedConsumableExpenseTotal)} Consumable expenses)
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.productionConsumablesCost)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.productionConsumablesCost)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">
+                      Wastage Expense (Replacement / Est.)
+                      {pnl.estimatedWastageProvisionKg > 0 && (
+                        <span className="ml-1.5 text-[11px] text-amber-700">
+                          (+{fmtNum(pnl.estimatedWastageProvisionKg, 2)} kg unreplenished est.{pnlUseGrossUp ? ' gross-up' : ''})
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono text-rose-800">{fmtCurr(pnl.actualWastageExpense)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-amber-800">{fmtCurr(pnl.budgetedWastageExpense)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono">{fmtVar(pnl.wastageVarianceRs, 'cost')}</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Physical Stock / Dip-Stick Variance Adj.</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.consumptionVarianceCost)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.consumptionVarianceCost)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Direct Production Labor (Paid)</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.directLaborTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.directLaborTotal)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Factory Overheads (Allocated General &amp; Utilities)</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.factoryOverheadTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.factoryOverheadTotal)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr className="bg-emerald-50 font-bold text-emerald-900">
+                    <td className="px-5 py-3">Gross Profit</td>
+                    <td className="px-4 py-3 text-right font-mono">{fmtCurr(pnl.grossProfit)}</td>
+                    <td className="px-4 py-3 text-right font-mono">{fmtCurr(pnl.budgetedGrossProfit)}</td>
+                    <td className="px-5 py-3 text-right font-mono">{fmtVar(grossVariance, 'profit')}</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">Direct Selling / Dispatch Expense (Unallocated)</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.sellingExpenseTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.sellingExpenseTotal)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr>
+                    <td className="px-5 py-2.5 pl-8 text-slate-600">General &amp; Utilities Admin Expense (Unallocated)</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.adminExpenseTotal)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">{fmtCurr(pnl.adminExpenseTotal)}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-slate-400">—</td>
+                  </tr>
+                  <tr className="bg-slatebrand-900 text-white font-bold text-sm">
+                    <td className="px-5 py-3.5">Net Operating Profit</td>
+                    <td className="px-4 py-3.5 text-right font-mono">{fmtCurr(pnl.netProfit)}</td>
+                    <td className="px-4 py-3.5 text-right font-mono">{fmtCurr(pnl.budgetedNetProfit)}</td>
+                    <td className="px-5 py-3.5 text-right font-mono">
+                      {Math.abs(pnl.netProfitVarianceRs) < 0.01 ? (
+                        <span className="text-slate-300">—</span>
+                      ) : (
+                        <span className={pnl.netProfitVarianceRs >= 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                          {pnl.netProfitVarianceRs > 0 ? '+' : '−'}{fmtCurr(Math.abs(pnl.netProfitVarianceRs))}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50">
+                    <td colSpan={4} className="px-5 py-3 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-700">
+                          Recorded Expense Breakdown ({periodLabel}): General {fmtCurr(pnl.generalExpenseTotal)} · Utilities {fmtCurr(pnl.utilitiesExpenseTotal)} · Consumable {fmtCurr(pnl.recordedConsumableExpenseTotal)} · Wastage {fmtCurr(pnl.actualWastageExpense)}
+                        </span>
+                        <span className="text-slate-500">
+                          Allocated to Production: <strong className="text-emerald-700">{fmtCurr(pnl.allocatedExpensesTotal)}</strong> · Unallocated: <strong>{fmtCurr(pnl.unallocatedExpensesTotal)}</strong>
+                        </span>
+                      </div>
+                      <div className="mt-1 text-slate-500">
+                        Actual column contains recorded vouchers only. Budgeted / Est. adds <strong className="text-amber-800">{fmtCurr(pnl.estimatedWastageProvisionRs)}</strong> ({fmtNum(pnl.estimatedWastageProvisionKg, 2)} kg{pnlUseGrossUp ? ' gross-up' : ' net gap'}) for unreplenished Party Material wastage so monthly profit stays realistic until replacement is issued (no double-counting).
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {activeReport === 'RPT-02' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

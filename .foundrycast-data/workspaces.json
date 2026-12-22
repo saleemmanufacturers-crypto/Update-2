@@ -1,0 +1,1060 @@
+{
+  "local-default": {
+    "exists": true,
+    "state": {
+      "isBlankInitialized": false,
+      "materials": [
+        {
+          "id": "MAT-001",
+          "name": "Silver (Aluminum Alloy)",
+          "kind": "Raw Material",
+          "unit": "KG"
+        },
+        {
+          "id": "CON-001",
+          "name": "Furnace oil",
+          "kind": "Consumable",
+          "unit": "Ltr"
+        },
+        {
+          "id": "CON-002",
+          "name": "Lubrication oil",
+          "kind": "Consumable",
+          "unit": "Ltr"
+        },
+        {
+          "id": "CON-003",
+          "name": "Graphite Crucible Pot (#300)",
+          "kind": "Consumable",
+          "unit": "Pcs"
+        }
+      ],
+      "standards": [
+        {
+          "id": "STD-001",
+          "materialId": "MAT-001",
+          "material": "Silver (Aluminum Alloy)",
+          "processType": "Melting & Die-Casting",
+          "isDefault": true,
+          "batchBasisKg": 1000,
+          "wastagePct": 6,
+          "furnaceOilLtr": 200,
+          "lubeOilLtr": 3,
+          "crucibleLifeKg": 5000,
+          "linkedConsumables": [
+            {
+              "id": "SCN-001",
+              "consumableId": "CON-001",
+              "consumableName": "Furnace oil",
+              "unit": "Ltr",
+              "rateType": "per_basis",
+              "rateValue": 200,
+              "poolId": "RM-006"
+            },
+            {
+              "id": "SCN-002",
+              "consumableId": "CON-002",
+              "consumableName": "Lubrication oil",
+              "unit": "Ltr",
+              "rateType": "per_basis",
+              "rateValue": 3,
+              "poolId": "RM-007"
+            },
+            {
+              "id": "SCN-003",
+              "consumableId": "CON-003",
+              "consumableName": "Graphite Crucible Pot (#300)",
+              "unit": "Pcs",
+              "rateType": "life_kg",
+              "rateValue": 5000,
+              "poolId": "RM-008"
+            }
+          ],
+          "notes": "Standard melting, oil & crucible wear norm per 1,000 kg silver charge (1 crucible ≈ 5,000 kg melt life)"
+        }
+      ],
+      "standardLogs": [
+        {
+          "id": "SLOG-001",
+          "date": "2026-12-01",
+          "timestamp": "2026-12-01 09:00",
+          "action": "Created",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "material": "Silver (Aluminum Alloy)",
+          "processType": "Melting & Die-Casting",
+          "changeSummary": "New standard set — Melting & Die-Casting, Basis 1,000 kg, Wastage 6.0%, Primary Oil 200.0 Ltr, Lube Oil 3.00 Ltr, Pot / Crucible Life 5,000 kg melt [Default]"
+        }
+      ],
+      "materialHistory": [
+        {
+          "id": "MH-002",
+          "date": "2026-12-01",
+          "timestamp": "2026-12-01 09:00",
+          "materialId": "MAT-001",
+          "materialName": "Silver (Aluminum Alloy)",
+          "eventType": "Standard Created",
+          "standardId": "STD-001",
+          "details": "New standard set — Melting & Die-Casting, Basis 1,000 kg, Wastage 6.0%, Primary Oil 200.0 Ltr, Lube Oil 3.00 Ltr, Pot / Crucible Life 5,000 kg melt [Default]"
+        },
+        {
+          "id": "MH-001",
+          "date": "2026-12-01",
+          "timestamp": "2026-12-01 08:55",
+          "materialId": "MAT-001",
+          "materialName": "Silver (Aluminum Alloy)",
+          "eventType": "Material Added",
+          "standardId": "",
+          "details": "Added new material \"Silver (Aluminum Alloy)\" (MAT-001)"
+        }
+      ],
+      "items": [
+        {
+          "code": "ITM-001",
+          "jobWorkId": "JW-001",
+          "name": "BLDC body",
+          "category": "Finished Good",
+          "unitWeightKg": 0.5,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 120,
+          "defaultOwnRate": 510,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-002",
+          "jobWorkId": "JW-002",
+          "name": "BLDC Plate",
+          "category": "Finished Good",
+          "unitWeightKg": 0.083333,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 45,
+          "defaultOwnRate": 135,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-003",
+          "jobWorkId": "JW-003",
+          "name": "DC Body",
+          "category": "Finished Good",
+          "unitWeightKg": 1.7,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 250,
+          "defaultOwnRate": 1480,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-004",
+          "jobWorkId": "JW-004",
+          "name": "DC plate",
+          "category": "Finished Good",
+          "unitWeightKg": 0.4,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 85,
+          "defaultOwnRate": 390,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-005",
+          "jobWorkId": "JW-005",
+          "name": "P24 Body",
+          "category": "Finished Good",
+          "unitWeightKg": 4,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 480,
+          "defaultOwnRate": 3350,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-006",
+          "jobWorkId": "JW-006",
+          "name": "P24 Plate",
+          "category": "Finished Good",
+          "unitWeightKg": 2.25,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 290,
+          "defaultOwnRate": 1920,
+          "linkedRawMaterialId": "RM-001",
+          "linkedRawMaterial": "Tamoor fan silver",
+          "ownershipType": "Party Material",
+          "customerScope": "Specific Customer",
+          "partyName": "Tamoor Fan",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        },
+        {
+          "code": "ITM-007",
+          "jobWorkId": "JW-007",
+          "name": "Standard Capacitor Housing",
+          "category": "Finished Good",
+          "unitWeightKg": 0.35,
+          "rateBasis": "Per Pc",
+          "defaultJobRate": 75,
+          "defaultOwnRate": 340,
+          "linkedRawMaterialId": "RM-005",
+          "linkedRawMaterial": "Own Silver Stock",
+          "ownershipType": "Own Material",
+          "customerScope": "Any Customer",
+          "partyName": "Internal",
+          "unit": "Pcs",
+          "pieceRate": 0,
+          "purchaseRate": 0,
+          "standardId": "STD-001"
+        }
+      ],
+      "customers": [
+        {
+          "id": "CUS-001",
+          "name": "Tamoor Fan",
+          "phone": "0300-8621101",
+          "city": "Gujrat",
+          "openingBalance": 185000
+        },
+        {
+          "id": "CUS-002",
+          "name": "Wahid Fan",
+          "phone": "0321-8624410",
+          "city": "Gujrat",
+          "openingBalance": 65000
+        },
+        {
+          "id": "CUS-003",
+          "name": "Royal Fans Trading",
+          "phone": "0301-8629900",
+          "city": "Gujrat",
+          "openingBalance": 42000
+        }
+      ],
+      "vendors": [
+        {
+          "id": "VND-001",
+          "name": "Al-Rehman Petroleum & Oils",
+          "category": "Consumables / Fuel",
+          "phone": "0300-7712345",
+          "openingBalance": 95000
+        },
+        {
+          "id": "VND-002",
+          "name": "Pak Ingot & Metals Corp",
+          "category": "Raw Material",
+          "phone": "0321-4455667",
+          "openingBalance": 320000
+        },
+        {
+          "id": "VND-003",
+          "name": "Gujrat Die & Tool Works",
+          "category": "Maintenance & Dies",
+          "phone": "0333-8123456",
+          "openingBalance": 18000
+        }
+      ],
+      "accounts": [
+        {
+          "id": "ACC-001",
+          "name": "Factory Cash Till",
+          "type": "Cash",
+          "accountNo": "CASH-MAIN",
+          "openingBalance": 145000
+        },
+        {
+          "id": "ACC-002",
+          "name": "Meezan Bank — Business Current",
+          "type": "Bank",
+          "accountNo": "0214-0104882910",
+          "openingBalance": 860000
+        },
+        {
+          "id": "ACC-003",
+          "name": "HBL — Industrial Operations",
+          "type": "Bank",
+          "accountNo": "1192-7900451203",
+          "openingBalance": 410000
+        }
+      ],
+      "employees": [
+        {
+          "id": "EMP-001",
+          "name": "Operator A (Rashid)",
+          "role": "Die-Casting Operator",
+          "machine": "Die Casting KDK-150",
+          "wageType": "Piece-Rate",
+          "defaultRate": 12,
+          "loanBalance": 5000
+        },
+        {
+          "id": "EMP-002",
+          "name": "Packer B (Imran)",
+          "role": "Fettling & Packing",
+          "machine": "Finishing Bay 1",
+          "wageType": "Daily Wage",
+          "defaultRate": 1200,
+          "loanBalance": 0
+        },
+        {
+          "id": "EMP-003",
+          "name": "Helper C (Bilal)",
+          "role": "Furnace & Melting Helper",
+          "machine": "Crucible Furnace #1",
+          "wageType": "Daily Wage",
+          "defaultRate": 1300,
+          "loanBalance": 2500
+        },
+        {
+          "id": "EMP-004",
+          "name": "Supervisor Tariq",
+          "role": "Shift Supervisor",
+          "machine": "Floor Admin",
+          "wageType": "Monthly Salary",
+          "defaultRate": 55000,
+          "loanBalance": 0
+        }
+      ],
+      "rawMaterials": [
+        {
+          "id": "RM-001",
+          "name": "Tamoor fan silver",
+          "category": "Raw Material",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 20030,
+          "unit": "KG",
+          "avgRate": 0
+        },
+        {
+          "id": "RM-002",
+          "name": "wahid fan silver",
+          "category": "Raw Material",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "ownershipType": "Party Material",
+          "partyName": "Wahid Fan",
+          "qty": 1000,
+          "unit": "KG",
+          "avgRate": 0
+        },
+        {
+          "id": "RM-003",
+          "name": "Tamoor fan MS pipe",
+          "category": "Raw Material",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 50,
+          "unit": "Pcs",
+          "avgRate": 0
+        },
+        {
+          "id": "RM-004",
+          "name": "Tamoor fan MS Tala",
+          "category": "Raw Material",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 500,
+          "unit": "Pcs",
+          "avgRate": 0
+        },
+        {
+          "id": "RM-005",
+          "name": "Own Silver Stock",
+          "category": "Raw Material",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 2500,
+          "unit": "KG",
+          "avgRate": 680
+        },
+        {
+          "id": "RM-006",
+          "name": "Furnace oil",
+          "category": "Consumables",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 1000,
+          "unit": "Ltr",
+          "avgRate": 260
+        },
+        {
+          "id": "RM-007",
+          "name": "Lubrication oil",
+          "category": "Consumables",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 50,
+          "unit": "Ltr",
+          "avgRate": 850
+        },
+        {
+          "id": "RM-008",
+          "name": "Graphite Crucible Pot (#300)",
+          "category": "Consumables",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 8.89,
+          "unit": "Pcs",
+          "avgRate": 18500
+        },
+        {
+          "id": "RM-009",
+          "name": "silver",
+          "category": "Raw Material",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 500,
+          "unit": "KG",
+          "avgRate": 800,
+          "openingDate": "2026-12-20"
+        },
+        {
+          "id": "RM-010",
+          "name": "Wastage replacement silver",
+          "category": "Wastage Replacement",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 470,
+          "unit": "KG",
+          "avgRate": 800,
+          "openingDate": "2026-12-20"
+        }
+      ],
+      "finishedGoods": [
+        {
+          "id": "FG-001",
+          "itemCode": "ITM-001",
+          "itemName": "BLDC body",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 3000,
+          "unitWeightKg": 0.5
+        },
+        {
+          "id": "FG-002",
+          "itemCode": "ITM-002",
+          "itemName": "BLDC Plate",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 3000,
+          "unitWeightKg": 0.083333
+        },
+        {
+          "id": "FG-003",
+          "itemCode": "ITM-003",
+          "itemName": "DC Body",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 1000,
+          "unitWeightKg": 1.7
+        },
+        {
+          "id": "FG-004",
+          "itemCode": "ITM-004",
+          "itemName": "DC plate",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 1000,
+          "unitWeightKg": 0.4
+        },
+        {
+          "id": "FG-005",
+          "itemCode": "ITM-005",
+          "itemName": "P24 Body",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 500,
+          "unitWeightKg": 4
+        },
+        {
+          "id": "FG-006",
+          "itemCode": "ITM-006",
+          "itemName": "P24 Plate",
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "qty": 200,
+          "unitWeightKg": 2.25
+        },
+        {
+          "id": "FG-007",
+          "itemCode": "ITM-007",
+          "itemName": "Standard Capacitor Housing",
+          "ownershipType": "Own Material",
+          "partyName": "Internal",
+          "qty": 800,
+          "unitWeightKg": 0.35
+        }
+      ],
+      "productions": [
+        {
+          "id": "PRD-001",
+          "date": "2026-12-08",
+          "standardId": "STD-001",
+          "standardMaterial": "Silver (Aluminum Alloy)",
+          "processType": "Melting & Die-Casting",
+          "stdBatchBasisKg": 1000,
+          "ownershipType": "Party Material",
+          "partyName": "Tamoor Fan",
+          "rawMaterialId": "RM-001",
+          "rawMaterialName": "Tamoor fan silver",
+          "itemCode": "ITM-001",
+          "itemName": "BLDC body",
+          "qtyProduced": 1000,
+          "unitWeightKg": 0.5,
+          "rawUsedKg": 530,
+          "finishedWeightKg": 500,
+          "wastageKg": 30,
+          "wastagePct": 5.66,
+          "stdWastagePct": 6,
+          "furnaceOilUsed": 106,
+          "stdFurnaceOil": 106,
+          "lubeOilUsed": 1.59,
+          "stdLubeOil": 1.59,
+          "crucibleUsedPcs": 0.11,
+          "stdCruciblePcs": 0.106,
+          "machine": "Die Casting KDK-150",
+          "operatorName": "Operator A (Rashid)",
+          "notes": "Morning shift casting run; yield within 6% silver standard"
+        }
+      ],
+      "consumableAllocations": [],
+      "unitCosts": [
+        {
+          "id": "CST-001",
+          "itemCode": "ITM-001",
+          "itemName": "BLDC body",
+          "mode": "Job-Work (Party Material)",
+          "unitWeightKg": 0.5,
+          "rawMetalRatePerKg": 0,
+          "wastagePct": 0,
+          "furnaceOilCostPerPc": 27.56,
+          "lubeOilCostPerPc": 1.35,
+          "crucibleCostPerPc": 1.97,
+          "directLaborPerPc": 12,
+          "factoryOverheadPerPc": 14.5,
+          "sellingRatePerPc": 120
+        },
+        {
+          "id": "CST-002",
+          "itemCode": "ITM-001-OWN",
+          "itemName": "BLDC body (Own Metal)",
+          "mode": "Own Material Sale",
+          "unitWeightKg": 0.5,
+          "rawMetalRatePerKg": 680,
+          "wastagePct": 6,
+          "furnaceOilCostPerPc": 27.56,
+          "lubeOilCostPerPc": 1.35,
+          "crucibleCostPerPc": 1.97,
+          "directLaborPerPc": 12,
+          "factoryOverheadPerPc": 14.5,
+          "sellingRatePerPc": 510
+        },
+        {
+          "id": "CST-003",
+          "itemCode": "ITM-003",
+          "itemName": "DC Body",
+          "mode": "Job-Work (Party Material)",
+          "unitWeightKg": 1.7,
+          "rawMetalRatePerKg": 0,
+          "wastagePct": 0,
+          "furnaceOilCostPerPc": 93.7,
+          "lubeOilCostPerPc": 4.59,
+          "crucibleCostPerPc": 6.69,
+          "directLaborPerPc": 28,
+          "factoryOverheadPerPc": 32,
+          "sellingRatePerPc": 250
+        }
+      ],
+      "purchases": [
+        {
+          "id": "PUR-004",
+          "date": "2026-12-20",
+          "ownershipType": "Own Material",
+          "category": "Wastage Replacement",
+          "vendorOrParty": "Al-Rehman Petroleum & Oils",
+          "rawMaterialId": "RM-010",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "materialName": "Wastage replacement silver",
+          "qty": 500,
+          "unit": "KG",
+          "rate": 800,
+          "totalAmount": 400000,
+          "paymentStatus": "Credit (Vendor Ledger)",
+          "accountId": "",
+          "notes": ""
+        },
+        {
+          "id": "PUR-003",
+          "date": "2026-12-20",
+          "ownershipType": "Own Material",
+          "category": "Raw Material",
+          "vendorOrParty": "Pak Ingot & Metals Corp",
+          "rawMaterialId": "RM-009",
+          "standardId": "STD-001",
+          "materialId": "MAT-001",
+          "materialName": "silver",
+          "qty": 500,
+          "unit": "KG",
+          "rate": 800,
+          "totalAmount": 400000,
+          "paymentStatus": "Credit (Vendor Ledger)",
+          "accountId": "",
+          "notes": ""
+        },
+        {
+          "id": "PUR-001",
+          "date": "2026-12-05",
+          "ownershipType": "Own Material",
+          "category": "Consumables",
+          "vendorOrParty": "Al-Rehman Petroleum & Oils",
+          "materialName": "Furnace oil",
+          "qty": 1000,
+          "unit": "Ltr",
+          "rate": 260,
+          "totalAmount": 260000,
+          "paymentStatus": "Credit (Vendor Ledger)",
+          "accountId": "ACC-002",
+          "notes": "Bulk furnace oil delivery for December casting"
+        },
+        {
+          "id": "PUR-002",
+          "date": "2026-12-06",
+          "ownershipType": "Party Material",
+          "category": "Raw Material",
+          "vendorOrParty": "Tamoor Fan",
+          "materialName": "Tamoor fan silver",
+          "qty": 5000,
+          "unit": "KG",
+          "rate": 0,
+          "totalAmount": 0,
+          "paymentStatus": "Party Inward (Zero Payable)",
+          "accountId": "",
+          "notes": "Customer-supplied aluminum silver ingots inward gate pass #418"
+        }
+      ],
+      "sales": [
+        {
+          "id": "SAL-001",
+          "date": "2026-12-07",
+          "entryType": "Sale",
+          "saleMode": "Job-Work Labor",
+          "ownershipType": "Party Material",
+          "customerName": "Tamoor Fan",
+          "itemCode": "ITM-001",
+          "jobWorkId": "JW-001",
+          "itemName": "BLDC body",
+          "qty": 1000,
+          "unitWeightKg": 0.5,
+          "bookWeightKg": 500,
+          "ourScaleWeightKg": 499.5,
+          "customerScaleWeightKg": 499,
+          "varianceKg": -1,
+          "variancePct": -0.2,
+          "auditStatus": "OK",
+          "rateBasis": "Per Pc",
+          "rate": 120,
+          "totalAmount": 120000,
+          "notes": "Gate pass #801 — within 0.5% tolerance"
+        },
+        {
+          "id": "SAL-002",
+          "date": "2026-12-08",
+          "entryType": "Sale",
+          "saleMode": "Job-Work Labor",
+          "ownershipType": "Party Material",
+          "customerName": "Tamoor Fan",
+          "itemCode": "ITM-003",
+          "jobWorkId": "JW-003",
+          "itemName": "DC Body",
+          "qty": 500,
+          "unitWeightKg": 1.7,
+          "bookWeightKg": 850,
+          "ourScaleWeightKg": 835,
+          "customerScaleWeightKg": 835,
+          "varianceKg": -15,
+          "variancePct": -1.76,
+          "auditStatus": "Review in Audit",
+          "rateBasis": "Per Pc",
+          "rate": 250,
+          "totalAmount": 125000,
+          "notes": "Short weight detected on both scales (-15 kg / ~9 pcs missing)"
+        }
+      ],
+      "audits": [
+        {
+          "id": "AUD-001",
+          "date": "2026-12-07",
+          "sourceRef": "SAL-001",
+          "partyName": "Tamoor Fan",
+          "itemName": "BLDC body",
+          "qtyDispatched": 1000,
+          "unitWeightKg": 0.5,
+          "bookWeightKg": 500,
+          "customerScaleWeightKg": 499,
+          "varianceKg": -1,
+          "pieceCountVerified": "Yes (1000 pcs intact)",
+          "reasonCode": "Minor Piece Weight Variance",
+          "adjustmentTarget": "Hold - Do Not Add to Raw Material",
+          "adjustmentQtyKg": 0,
+          "status": "Approved",
+          "reviewerNotes": "All 1000 pcs counted at dispatch gate; normal die-fill tolerance."
+        },
+        {
+          "id": "AUD-002",
+          "date": "2026-12-08",
+          "sourceRef": "SAL-002",
+          "partyName": "Tamoor Fan",
+          "itemName": "DC Body",
+          "qtyDispatched": 500,
+          "unitWeightKg": 1.7,
+          "bookWeightKg": 850,
+          "customerScaleWeightKg": 835,
+          "varianceKg": -15,
+          "pieceCountVerified": "No - Short Pieces (~9 pcs)",
+          "reasonCode": "Suspected Theft / Short Dispatch",
+          "adjustmentTarget": "Hold - Do Not Add to Raw Material",
+          "adjustmentQtyKg": 0,
+          "status": "Open Investigation",
+          "reviewerNotes": "Held from raw material auto-credit. Gate CCTV & dispatch tally under check."
+        }
+      ],
+      "reconciliations": [
+        {
+          "id": "REC-001",
+          "date": "2026-12-08",
+          "materialId": "RM-006",
+          "materialName": "Furnace oil",
+          "unit": "Ltr",
+          "bookStock": 1018,
+          "physicalStock": 1000,
+          "varianceQty": -18,
+          "rate": 260,
+          "varianceValue": 4680,
+          "reason": "Actual burner & pre-heating burn higher than 200 Ltr/ton estimate",
+          "postedBy": "Shift Supervisor"
+        }
+      ],
+      "consumptionFlags": [
+        {
+          "id": "CFLG-001",
+          "recId": "REC-001",
+          "date": "2026-12-08",
+          "materialId": "RM-006",
+          "materialName": "Furnace oil",
+          "unit": "Ltr",
+          "varianceQty": -18,
+          "currentDefaultRate": 200,
+          "suggestedLiveRate": 233.96,
+          "rateLabel": "Ltr / 1,000 kg",
+          "reason": "Actual burner & pre-heating burn higher than 200 Ltr/ton estimate",
+          "status": "Pending",
+          "resolvedAt": ""
+        }
+      ],
+      "itemWeightFlags": [],
+      "expenseCategories": [
+        {
+          "id": "EXH-001",
+          "name": "Electricity / Power",
+          "expenseType": "Utilities",
+          "defaultAllocationType": "Factory Overhead (Allocatable)",
+          "defaultCostCenter": "Melting & Die-Casting",
+          "notes": "Industrial electricity & WAPDA power bills"
+        },
+        {
+          "id": "EXH-002",
+          "name": "Gas / Fuel",
+          "expenseType": "Utilities",
+          "defaultAllocationType": "Factory Overhead (Allocatable)",
+          "defaultCostCenter": "Melting & Die-Casting",
+          "notes": "Burner gas, diesel & heating fuels"
+        },
+        {
+          "id": "EXH-003",
+          "name": "Repairs & Maintenance",
+          "expenseType": "General",
+          "defaultAllocationType": "Factory Overhead (Allocatable)",
+          "defaultCostCenter": "Factory Floor",
+          "notes": "Machine hydraulics, parts & floor upkeep"
+        },
+        {
+          "id": "EXH-004",
+          "name": "Die & Tooling",
+          "expenseType": "General",
+          "defaultAllocationType": "Factory Overhead (Allocatable)",
+          "defaultCostCenter": "Tool Room",
+          "notes": "Die refurbishment, punches & molds"
+        },
+        {
+          "id": "EXH-005",
+          "name": "Factory Rent",
+          "expenseType": "General",
+          "defaultAllocationType": "Factory Overhead (Allocatable)",
+          "defaultCostCenter": "Factory Premises",
+          "notes": "Monthly factory building rent"
+        },
+        {
+          "id": "EXH-006",
+          "name": "Freight & Cartage",
+          "expenseType": "General",
+          "defaultAllocationType": "Direct Selling / Dispatch",
+          "defaultCostCenter": "Dispatch Logistics",
+          "notes": "Finished goods transport & loading"
+        },
+        {
+          "id": "EXH-007",
+          "name": "Office & Admin",
+          "expenseType": "General",
+          "defaultAllocationType": "General Admin (Non-Production)",
+          "defaultCostCenter": "Admin Office",
+          "notes": "Internet, stationery & office utilities"
+        },
+        {
+          "id": "EXH-008",
+          "name": "Other",
+          "expenseType": "General",
+          "defaultAllocationType": "General Admin (Non-Production)",
+          "defaultCostCenter": "General",
+          "notes": "Miscellaneous expenses"
+        }
+      ],
+      "assets": [
+        {
+          "id": "AST-001",
+          "name": "Die Casting KDK-150",
+          "category": "Machinery & Equipment",
+          "purchaseDate": "2024-06-15",
+          "purchaseValue": 2450000,
+          "locationSection": "Casting Bay 1",
+          "serialOrCode": "KDK-150-2024",
+          "status": "Active",
+          "notes": "150-Ton cold-chamber aluminum die casting machine"
+        },
+        {
+          "id": "AST-002",
+          "name": "Crucible Furnace #1",
+          "category": "Machinery & Equipment",
+          "purchaseDate": "2024-05-10",
+          "purchaseValue": 680000,
+          "locationSection": "Melting Floor",
+          "serialOrCode": "CF-300-01",
+          "status": "Active",
+          "notes": "Oil-fired #300 graphite crucible melting furnace"
+        },
+        {
+          "id": "AST-003",
+          "name": "Finishing & Buffing Lathe",
+          "category": "Tools & Fixtures",
+          "purchaseDate": "2025-01-20",
+          "purchaseValue": 145000,
+          "locationSection": "Finishing Bay 1",
+          "serialOrCode": "FBL-01",
+          "status": "Active",
+          "notes": "Fettling, parting-line trimming and hub finishing lathe"
+        }
+      ],
+      "expenses": [
+        {
+          "id": "EXP-005",
+          "date": "2026-12-20",
+          "periodFrom": "2026-11-20",
+          "periodTo": "2026-12-20",
+          "expenseType": "Wastage Expense",
+          "isAllocatedToProduction": true,
+          "category": "Wastage Expense",
+          "description": "Wastage replacement silver issued to Tamoor Fan (Tamoor fan silver) (30.00 KG @ Rs. 800/KG)",
+          "allocationType": "Factory Overhead (Allocatable)",
+          "allocationBasis": "By Wastage Weight (kg)",
+          "standardIdFilter": "All",
+          "machineSection": "Melting & Die-Casting",
+          "amount": 24000,
+          "accountId": "",
+          "consumablePoolId": "RM-010",
+          "consumablePoolName": "Wastage replacement silver",
+          "consumableQty": 30,
+          "consumableUnit": "KG",
+          "consumableRate": 800,
+          "targetPartyPoolId": "RM-001",
+          "targetPartyPoolName": "Tamoor fan silver (Tamoor Fan)"
+        },
+        {
+          "id": "EXP-001",
+          "date": "2026-12-04",
+          "expenseType": "Utilities",
+          "isAllocatedToProduction": true,
+          "category": "Electricity / Power",
+          "description": "WAPDA Industrial Power Bill",
+          "allocationType": "Factory Overhead (Allocatable)",
+          "machineSection": "Melting & Die-Casting",
+          "amount": 85000,
+          "accountId": "ACC-002",
+          "periodFrom": "2026-12-01",
+          "periodTo": "2026-12-31"
+        },
+        {
+          "id": "EXP-002",
+          "date": "2026-12-06",
+          "expenseType": "General",
+          "isAllocatedToProduction": true,
+          "category": "Repairs & Maintenance",
+          "description": "Hydraulic Oil & Die Repair",
+          "allocationType": "Factory Overhead (Allocatable)",
+          "machineSection": "Die Casting KDK-150",
+          "amount": 14500,
+          "accountId": "ACC-001",
+          "periodFrom": "2026-12-01",
+          "periodTo": "2026-12-31"
+        },
+        {
+          "id": "EXP-003",
+          "date": "2026-12-07",
+          "expenseType": "General",
+          "isAllocatedToProduction": false,
+          "category": "Freight & Cartage",
+          "description": "Finished Goods Delivery Transport",
+          "allocationType": "Direct Selling / Dispatch",
+          "machineSection": "Dispatch Logistics",
+          "amount": 6000,
+          "accountId": "ACC-001"
+        },
+        {
+          "id": "EXP-004",
+          "date": "2026-12-08",
+          "expenseType": "General",
+          "isAllocatedToProduction": false,
+          "category": "Office & Admin",
+          "description": "Internet & Office Stationery",
+          "allocationType": "General Admin (Non-Production)",
+          "machineSection": "Admin Office",
+          "amount": 4500,
+          "accountId": "ACC-001"
+        }
+      ],
+      "payrolls": [
+        {
+          "id": "PAY-001",
+          "date": "2026-12-08",
+          "employeeId": "EMP-001",
+          "employeeName": "Operator A (Rashid)",
+          "machine": "Die Casting KDK-150",
+          "wageType": "Piece-Rate",
+          "batchRef": "PRD-001",
+          "qtyOrDays": 1000,
+          "rate": 12,
+          "grossWages": 12000,
+          "advanceDeduction": 2000,
+          "netPayable": 10000,
+          "paymentStatus": "Paid",
+          "accountId": "ACC-001"
+        },
+        {
+          "id": "PAY-002",
+          "date": "2026-12-08",
+          "employeeId": "EMP-002",
+          "employeeName": "Packer B (Imran)",
+          "machine": "Finishing Bay 1",
+          "wageType": "Daily Wage",
+          "batchRef": "",
+          "qtyOrDays": 6,
+          "rate": 1200,
+          "grossWages": 7200,
+          "advanceDeduction": 0,
+          "netPayable": 7200,
+          "paymentStatus": "Paid",
+          "accountId": "ACC-001"
+        },
+        {
+          "id": "PAY-003",
+          "date": "2026-12-08",
+          "employeeId": "EMP-003",
+          "employeeName": "Helper C (Bilal)",
+          "machine": "Crucible Furnace #1",
+          "wageType": "Daily Wage",
+          "batchRef": "",
+          "qtyOrDays": 6,
+          "rate": 1300,
+          "grossWages": 7800,
+          "advanceDeduction": 1000,
+          "netPayable": 6800,
+          "paymentStatus": "Paid",
+          "accountId": "ACC-001"
+        }
+      ],
+      "receipts": [
+        {
+          "id": "RCT-001",
+          "date": "2026-12-07",
+          "customerName": "Tamoor Fan",
+          "amount": 150000,
+          "accountId": "ACC-002",
+          "mode": "Bank Transfer",
+          "reference": "MBL-99281",
+          "notes": "Part settlement of opening & job-work invoices"
+        }
+      ],
+      "payments": [
+        {
+          "id": "PMT-001",
+          "date": "2026-12-06",
+          "vendorName": "Al-Rehman Petroleum & Oils",
+          "amount": 150000,
+          "accountId": "ACC-002",
+          "mode": "Bank Transfer",
+          "reference": "MBL-99290",
+          "notes": "Partial payment against furnace oil bill"
+        }
+      ],
+      "adjustments": []
+    },
+    "originalState": null,
+    "sheetsMeta": {
+      "spreadsheetId": null,
+      "lastBackupAt": null
+    }
+  }
+}

@@ -28,11 +28,15 @@ export function resolveExpenseType(ex?: Partial<ExpenseRecord> | null): ExpenseN
   if (
     ex.expenseType === 'General' ||
     ex.expenseType === 'Utilities' ||
-    ex.expenseType === 'Consumable Consumption'
+    ex.expenseType === 'Consumable Consumption' ||
+    ex.expenseType === 'Wastage Expense'
   ) {
     return ex.expenseType;
   }
   const catLower = String(ex.category || '').trim().toLowerCase();
+  if (catLower === 'wastage expense') {
+    return 'Wastage Expense';
+  }
   if (ex.consumablePoolId || catLower === 'consumable consumption') {
     return 'Consumable Consumption';
   }
@@ -179,6 +183,136 @@ export function isConsumablePool(state: ERPState, rm?: RawMaterialPool | null): 
     if (mat?.kind === 'Consumable') return true;
   }
   return false;
+}
+
+export function isWastageReplacementPool(rm?: RawMaterialPool | null): boolean {
+  if (!rm) return false;
+  return rm.category === 'Wastage Replacement';
+}
+
+export interface ZeroWastagePartyRow {
+  poolId: string;
+  poolName: string;
+  partyName: string;
+  standardId?: string;
+  unit: string;
+  bookStockKg: number;
+  totalWastageKg: number;
+  adjustmentShortageKg: number;
+  totalReplenishedKg: number;
+  unreplenishedGapKg: number;
+  stdWastagePct: number;
+  grossUpGapKg: number;
+  zeroWastageExpectedKg: number;
+  estReplacementRate: number;
+  estGapValueRs: number;
+  estGrossGapValueRs: number;
+}
+
+export function computeZeroWastagePartyStock(state: ERPState): ZeroWastagePartyRow[] {
+  const replacementPools = (state.rawMaterials || []).filter(r => isWastageReplacementPool(r));
+  const globalReplQty = replacementPools.reduce((s, r) => s + Math.max(0, Number(r.qty) || 0), 0);
+  const globalReplVal = replacementPools.reduce(
+    (s, r) => s + Math.max(0, Number(r.qty) || 0) * (Number(r.avgRate) || 0),
+    0
+  );
+  const globalReplAvgRate =
+    globalReplQty > 0
+      ? globalReplVal / globalReplQty
+      : replacementPools.find(r => Number(r.avgRate) > 0)?.avgRate || 0;
+
+  const partyPools = (state.rawMaterials || []).filter(
+    r =>
+      r.ownershipType === 'Party Material' &&
+      (r.unit || 'KG').toUpperCase() === 'KG' &&
+      !isConsumablePool(state, r) &&
+      !isWastageReplacementPool(r)
+  );
+
+  return partyPools.map(pool => {
+    const bookStockKg = Number(pool.qty) || 0;
+    const matchedProds = (state.productions || []).filter(
+      p =>
+        p.ownershipType === 'Party Material' &&
+        (p.rawMaterialId === pool.id ||
+          (!p.rawMaterialId &&
+            p.partyName === pool.partyName &&
+            p.rawMaterialName.toLowerCase() === pool.name.toLowerCase()))
+    );
+    const totalWastageKg = matchedProds.reduce((s, p) => s + Math.max(0, Number(p.wastageKg) || 0), 0);
+    const totalRawUsedKg = matchedProds.reduce((s, p) => s + Math.max(0, Number(p.rawUsedKg) || 0), 0);
+
+    // Scenario 2: Include downward Party Material Raw Material Adjustments so reducing book stock
+    // down to physical stock never hides the underestimated wastage from the gap.
+    const adjustmentShortageKg = (state.adjustments || [])
+      .filter(
+        adj =>
+          adj.entryKind === 'Raw Material Adjustment' &&
+          adj.targetRef === pool.id &&
+          Number(adj.qtyDelta) < 0
+      )
+      .reduce((s, adj) => s + Math.abs(Number(adj.qtyDelta) || 0), 0);
+
+    const totalReplenishedKg = (state.expenses || [])
+      .filter(
+        ex =>
+          resolveExpenseType(ex) === 'Wastage Expense' &&
+          ex.targetPartyPoolId === pool.id
+      )
+      .reduce((s, ex) => s + Math.max(0, Number(ex.consumableQty) || 0), 0);
+
+    const totalLossKg = totalWastageKg + adjustmentShortageKg;
+    const unreplenishedGapKg = Math.max(0, totalLossKg - totalReplenishedKg);
+    const zeroWastageExpectedKg = bookStockKg + unreplenishedGapKg;
+
+    const poolStd = pool.standardId
+      ? (state.standards || []).find(s => s.id === pool.standardId)
+      : undefined;
+    const defaultStd = getDefaultStandard(state);
+    const actualWeightedPct = totalRawUsedKg > 0 ? (totalLossKg / totalRawUsedKg) * 100 : 0;
+    const stdWastagePct =
+      actualWeightedPct > 0 && actualWeightedPct < 50
+        ? Number(actualWeightedPct.toFixed(2))
+        : Number(poolStd?.wastagePct ?? defaultStd?.wastagePct ?? 0);
+    const grossUpGapKg =
+      unreplenishedGapKg > 0 && stdWastagePct > 0 && stdWastagePct < 100
+        ? Number((unreplenishedGapKg / (1 - stdWastagePct / 100)).toFixed(2))
+        : unreplenishedGapKg;
+
+    const matchedRepl =
+      (pool.standardId &&
+        replacementPools.find(r => r.standardId === pool.standardId && Number(r.avgRate) > 0)) ||
+      replacementPools.find(r => r.name.toLowerCase().includes(pool.name.toLowerCase()) && Number(r.avgRate) > 0);
+    const ownFallback = (state.rawMaterials || []).find(
+      r =>
+        r.ownershipType === 'Own Material' &&
+        !isConsumablePool(state, r) &&
+        !isWastageReplacementPool(r) &&
+        ((pool.standardId && r.standardId === pool.standardId) ||
+          r.name.toLowerCase() === pool.name.toLowerCase()) &&
+        Number(r.avgRate) > 0
+    );
+    const estReplacementRate = Number(matchedRepl?.avgRate) || globalReplAvgRate || Number(ownFallback?.avgRate) || 0;
+
+    return {
+      poolId: pool.id,
+      poolName: pool.name,
+      partyName: pool.partyName,
+      standardId: pool.standardId,
+      unit: pool.unit || 'KG',
+      bookStockKg,
+      totalWastageKg,
+      adjustmentShortageKg,
+      totalReplenishedKg,
+      unreplenishedGapKg,
+      stdWastagePct,
+      grossUpGapKg,
+      zeroWastageExpectedKg,
+      estReplacementRate,
+      estGapValueRs: unreplenishedGapKg * estReplacementRate,
+      estGrossGapValueRs: grossUpGapKg * estReplacementRate
+    };
+  });
 }
 
 export interface ConsumableMetricRow {
@@ -427,7 +561,8 @@ export function computeFinancials(state: ERPState) {
       if (pmt.accountId === acc.id) balance -= Number(pmt.amount) || 0;
     });
     state.expenses.forEach(exp => {
-      if (exp.accountId === acc.id && resolveExpenseType(exp) !== 'Consumable Consumption') {
+      const et = resolveExpenseType(exp);
+      if (exp.accountId === acc.id && et !== 'Consumable Consumption' && et !== 'Wastage Expense') {
         balance -= Number(exp.amount) || 0;
       }
     });
@@ -525,13 +660,20 @@ export function computeFinancials(state: ERPState) {
   const recordedConsumableExpenseTotal = state.expenses
     .filter(e => resolveExpenseType(e) === 'Consumable Consumption')
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const totalRecordedExpenses = generalExpenseTotal + utilitiesExpenseTotal + recordedConsumableExpenseTotal;
+  const wastageExpenseTotal = state.expenses
+    .filter(e => resolveExpenseType(e) === 'Wastage Expense')
+    .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const totalRecordedExpenses =
+    generalExpenseTotal + utilitiesExpenseTotal + recordedConsumableExpenseTotal + wastageExpenseTotal;
   const allocatedExpensesTotal = state.expenses
     .filter(e => isExpenseAllocatedToProduction(e))
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
   const unallocatedExpensesTotal = Math.max(0, totalRecordedExpenses - allocatedExpensesTotal);
 
-  const nonConsumableExpenses = state.expenses.filter(e => resolveExpenseType(e) !== 'Consumable Consumption');
+  const nonConsumableExpenses = state.expenses.filter(e => {
+    const et = resolveExpenseType(e);
+    return et !== 'Consumable Consumption' && et !== 'Wastage Expense';
+  });
   const factoryOverheadTotal = nonConsumableExpenses
     .filter(e => isExpenseAllocatedToProduction(e))
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
@@ -623,6 +765,7 @@ export function computeFinancials(state: ERPState) {
   const totalCOGS =
     ownMetalConsumedCost +
     productionConsumablesCost +
+    wastageExpenseTotal +
     consumptionVarianceCost +
     directLaborTotal +
     factoryOverheadTotal;
@@ -642,6 +785,7 @@ export function computeFinancials(state: ERPState) {
     ownPurchasesTotal,
     productionConsumablesCost,
     recordedConsumableExpenseTotal,
+    wastageExpenseTotal,
     generalExpenseTotal,
     utilitiesExpenseTotal,
     consumableExpenseTotal: recordedConsumableExpenseTotal,
@@ -657,6 +801,331 @@ export function computeFinancials(state: ERPState) {
     totalCOGS,
     grossProfit,
     netProfit
+  };
+}
+
+function parseIsoDayUtc(dateStr: string): number | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return Date.UTC(y, m - 1, d);
+}
+
+/**
+ * Fraction of an expense falling inside [dateFrom, dateTo] (inclusive).
+ * If the expense carries a periodFrom..periodTo range (like an electricity bill or annual wastage),
+ * it prorates strictly by overlapping calendar days so no single month takes an unfair hit.
+ */
+export function computeExpenseOverlapFraction(
+  ex: Pick<ExpenseRecord, 'date' | 'periodFrom' | 'periodTo'>,
+  dateFrom?: string,
+  dateTo?: string
+): number {
+  if (!dateFrom && !dateTo) return 1;
+  const hasPeriod = Boolean(ex.periodFrom && ex.periodTo && ex.periodFrom <= ex.periodTo);
+  const startMs = parseIsoDayUtc(hasPeriod ? ex.periodFrom! : ex.date);
+  const endMs = parseIsoDayUtc(hasPeriod ? ex.periodTo! : ex.date);
+  if (startMs === null || endMs === null) return 0;
+
+  const filterStart = dateFrom ? parseIsoDayUtc(dateFrom) : null;
+  const filterEnd = dateTo ? parseIsoDayUtc(dateTo) : null;
+  const overlapStart = filterStart !== null ? Math.max(startMs, filterStart) : startMs;
+  const overlapEnd = filterEnd !== null ? Math.min(endMs, filterEnd) : endMs;
+  if (overlapEnd < overlapStart) return 0;
+
+  const DAY_MS = 86400000;
+  const totalDays = Math.floor((endMs - startMs) / DAY_MS) + 1;
+  const overlapDays = Math.floor((overlapEnd - overlapStart) / DAY_MS) + 1;
+  return totalDays > 0 ? overlapDays / totalDays : 0;
+}
+
+export interface PeriodProfitAndLoss {
+  dateFrom: string;
+  dateTo: string;
+  useGrossUpWastage: boolean;
+  jobWorkRevenue: number;
+  ownMaterialRevenue: number;
+  totalRevenue: number;
+  ownMetalConsumedCost: number;
+  productionConsumablesCost: number;
+  recordedConsumableExpenseTotal: number;
+  actualWastageExpense: number;
+  estimatedWastageProvisionKg: number;
+  estimatedWastageProvisionRs: number;
+  budgetedWastageExpense: number;
+  consumptionVarianceCost: number;
+  directLaborTotal: number;
+  factoryOverheadTotal: number;
+  sellingExpenseTotal: number;
+  adminExpenseTotal: number;
+  generalExpenseTotal: number;
+  utilitiesExpenseTotal: number;
+  totalRecordedExpenses: number;
+  allocatedExpensesTotal: number;
+  unallocatedExpensesTotal: number;
+  totalCOGS: number;
+  budgetedTotalCOGS: number;
+  grossProfit: number;
+  budgetedGrossProfit: number;
+  netProfit: number;
+  budgetedNetProfit: number;
+  wastageVarianceRs: number;
+  netProfitVarianceRs: number;
+  proratedVoucherCount: number;
+}
+
+export function computePeriodProfitAndLoss(
+  state: ERPState,
+  dateFrom = '',
+  dateTo = '',
+  opts?: { useGrossUpWastage?: boolean }
+): PeriodProfitAndLoss {
+  const useGrossUpWastage = Boolean(opts?.useGrossUpWastage);
+  const inRange = (d?: string) => {
+    if (!dateFrom && !dateTo) return true;
+    if (!d) return false;
+    const key = d.slice(0, 10);
+    if (dateFrom && key < dateFrom) return false;
+    if (dateTo && key > dateTo) return false;
+    return true;
+  };
+
+  const jobWorkRevenue = (state.sales || [])
+    .filter(s => s.saleMode === 'Job-Work Labor' && inRange(s.date))
+    .reduce((sum, s) => sum + (s.entryType === 'Return' ? -1 : 1) * (Number(s.totalAmount) || 0), 0);
+  const ownMaterialRevenue = (state.sales || [])
+    .filter(s => s.saleMode === 'Own Material Sale' && inRange(s.date))
+    .reduce((sum, s) => sum + (s.entryType === 'Return' ? -1 : 1) * (Number(s.totalAmount) || 0), 0);
+  const totalRevenue = jobWorkRevenue + ownMaterialRevenue;
+
+  const directLaborTotal = (state.payrolls || [])
+    .filter(p => p.paymentStatus === 'Paid' && inRange(p.date))
+    .reduce((sum, p) => sum + (Number(p.grossWages) || 0), 0);
+
+  let generalExpenseTotal = 0;
+  let utilitiesExpenseTotal = 0;
+  let recordedConsumableExpenseTotal = 0;
+  let actualWastageExpense = 0;
+  let allocatedExpensesTotal = 0;
+  let factoryOverheadTotal = 0;
+  let sellingExpenseTotal = 0;
+  let adminExpenseTotal = 0;
+  let proratedVoucherCount = 0;
+
+  (state.expenses || []).forEach(ex => {
+    const frac = computeExpenseOverlapFraction(ex, dateFrom, dateTo);
+    if (frac <= 0) return;
+    if (frac < 0.9999 && ex.periodFrom && ex.periodTo) proratedVoucherCount += 1;
+    const amt = (Number(ex.amount) || 0) * frac;
+    const et = resolveExpenseType(ex);
+    const isAlloc = isExpenseAllocatedToProduction(ex);
+    if (isAlloc) allocatedExpensesTotal += amt;
+
+    if (et === 'General') generalExpenseTotal += amt;
+    else if (et === 'Utilities') utilitiesExpenseTotal += amt;
+    else if (et === 'Consumable Consumption') recordedConsumableExpenseTotal += amt;
+    else if (et === 'Wastage Expense') actualWastageExpense += amt;
+
+    if (et !== 'Consumable Consumption' && et !== 'Wastage Expense') {
+      if (isAlloc) factoryOverheadTotal += amt;
+      else if (ex.allocationType === 'Direct Selling / Dispatch') sellingExpenseTotal += amt;
+      else adminExpenseTotal += amt;
+    }
+  });
+
+  const totalRecordedExpenses =
+    generalExpenseTotal + utilitiesExpenseTotal + recordedConsumableExpenseTotal + actualWastageExpense;
+  const unallocatedExpensesTotal = Math.max(0, totalRecordedExpenses - allocatedExpensesTotal);
+
+  const getConsumableRate = (
+    stdId: string | undefined,
+    predicate: (r: RawMaterialPool) => boolean,
+    fallback: number
+  ) => {
+    const matched =
+      (stdId && state.rawMaterials.find(r => r.standardId === stdId && predicate(r))) ||
+      state.rawMaterials.find(predicate);
+    return matched ? Number(matched.avgRate) || fallback : fallback;
+  };
+
+  const rangeProductions = (state.productions || []).filter(p => inRange(p.date));
+  const batchConsumablesCost = rangeProductions.reduce((sum, p) => {
+    if (Array.isArray(p.linkedConsumablesUsed) && p.linkedConsumablesUsed.length > 0) {
+      return (
+        sum +
+        p.linkedConsumablesUsed.reduce((sub, item) => {
+          const matchedPool =
+            (item.poolId && state.rawMaterials.find(r => r.id === item.poolId)) ||
+            resolveConsumableInventoryPool(state, {
+              consumableId: item.consumableId,
+              consumableName: item.consumableName,
+              standardId: p.standardId
+            });
+          const n = item.consumableName.toLowerCase();
+          const fallbackRate = n.includes('furnace')
+            ? 260
+            : n.includes('lube') || n.includes('lubrication') || n.includes('drawing') || n.includes('coolant')
+              ? 850
+              : n.includes('crucible')
+                ? 18500
+                : 0;
+          const rate = matchedPool ? Number(matchedPool.avgRate) || fallbackRate : fallbackRate;
+          return sub + (Number(item.usedQty) || 0) * rate;
+        }, 0)
+      );
+    }
+    const fRate = getConsumableRate(p.standardId, r => r.name.toLowerCase().includes('furnace oil'), 260);
+    const lRate = getConsumableRate(
+      p.standardId,
+      r => {
+        const n = r.name.toLowerCase();
+        return n.includes('lubrication oil') || n.includes('lube oil') || n.includes('drawing oil');
+      },
+      850
+    );
+    const cRate = getConsumableRate(p.standardId, r => r.name.toLowerCase().includes('crucible'), 18500);
+    return (
+      sum +
+      (Number(p.furnaceOilUsed) || 0) * fRate +
+      (Number(p.lubeOilUsed) || 0) * lRate +
+      (Number(p.crucibleUsedPcs) || 0) * cRate
+    );
+  }, 0);
+
+  const periodAllocatedConsumablesCost = (state.consumableAllocations || []).reduce((sum, a) => {
+    const frac = computeExpenseOverlapFraction(
+      { date: a.entryDate, periodFrom: a.periodFrom, periodTo: a.periodTo },
+      dateFrom,
+      dateTo
+    );
+    return sum + (Number(a.totalCost) || 0) * frac;
+  }, 0);
+  const productionConsumablesCost =
+    batchConsumablesCost + periodAllocatedConsumablesCost + recordedConsumableExpenseTotal;
+
+  const consumptionVarianceCost =
+    (state.reconciliations || [])
+      .filter(r => inRange(r.date))
+      .reduce((sum, r) => sum + (-Number(r.varianceQty) || 0) * (Number(r.rate) || 0), 0) +
+    (state.adjustments || [])
+      .filter(adj => adj.entryKind === 'Raw Material Adjustment' && inRange(adj.date))
+      .reduce((sum, adj) => sum + (-Number(adj.amountDelta) || 0), 0);
+
+  const ownMetalConsumedCost = rangeProductions
+    .filter(p => p.ownershipType === 'Own Material')
+    .reduce((sum, p) => {
+      const rm = state.rawMaterials.find(
+        r => (p.rawMaterialId && r.id === p.rawMaterialId) || r.name === p.rawMaterialName
+      );
+      return sum + (Number(p.rawUsedKg) || 0) * (rm?.avgRate || 680);
+    }, 0);
+
+  // Budgeted / Estimated Wastage Provision:
+  // If filtering to a specific date range, compute period-specific unreplenished party wastage + shortages
+  // so every month shows realistic profitability even before replacement metal is issued.
+  const zeroRows = computeZeroWastagePartyStock(state);
+  const zeroByPool = new Map(zeroRows.map(r => [r.poolId, r]));
+  const partyKgPools = (state.rawMaterials || []).filter(
+    r =>
+      r.ownershipType === 'Party Material' &&
+      (r.unit || 'KG').toUpperCase() === 'KG' &&
+      !isConsumablePool(state, r) &&
+      !isWastageReplacementPool(r)
+  );
+  let estimatedWastageProvisionKg = 0;
+  let estimatedWastageProvisionRs = 0;
+  partyKgPools.forEach(pool => {
+    const info = zeroByPool.get(pool.id);
+    if (!info) return;
+    if (!dateFrom && !dateTo) {
+      const gapKg = useGrossUpWastage ? info.grossUpGapKg : info.unreplenishedGapKg;
+      estimatedWastageProvisionKg += gapKg;
+      estimatedWastageProvisionRs += gapKg * info.estReplacementRate;
+      return;
+    }
+    const periodProdWasteKg = rangeProductions
+      .filter(
+        p =>
+          p.ownershipType === 'Party Material' &&
+          (p.rawMaterialId === pool.id ||
+            (!p.rawMaterialId &&
+              p.partyName === pool.partyName &&
+              p.rawMaterialName.toLowerCase() === pool.name.toLowerCase()))
+      )
+      .reduce((s, p) => s + Math.max(0, Number(p.wastageKg) || 0), 0);
+    const periodAdjShortageKg = (state.adjustments || [])
+      .filter(
+        adj =>
+          adj.entryKind === 'Raw Material Adjustment' &&
+          adj.targetRef === pool.id &&
+          Number(adj.qtyDelta) < 0 &&
+          inRange(adj.date)
+      )
+      .reduce((s, adj) => s + Math.abs(Number(adj.qtyDelta) || 0), 0);
+    const periodReplKg = (state.expenses || [])
+      .filter(ex => resolveExpenseType(ex) === 'Wastage Expense' && ex.targetPartyPoolId === pool.id)
+      .reduce(
+        (s, ex) =>
+          s + Math.max(0, Number(ex.consumableQty) || 0) * computeExpenseOverlapFraction(ex, dateFrom, dateTo),
+        0
+      );
+    const netGap = Math.max(0, periodProdWasteKg + periodAdjShortageKg - periodReplKg);
+    const gapKg =
+      useGrossUpWastage && netGap > 0 && info.stdWastagePct > 0 && info.stdWastagePct < 100
+        ? netGap / (1 - info.stdWastagePct / 100)
+        : netGap;
+    estimatedWastageProvisionKg += gapKg;
+    estimatedWastageProvisionRs += gapKg * info.estReplacementRate;
+  });
+
+  const budgetedWastageExpense = actualWastageExpense + estimatedWastageProvisionRs;
+
+  const totalCOGS =
+    ownMetalConsumedCost +
+    productionConsumablesCost +
+    actualWastageExpense +
+    consumptionVarianceCost +
+    directLaborTotal +
+    factoryOverheadTotal;
+  const budgetedTotalCOGS = totalCOGS + estimatedWastageProvisionRs;
+  const grossProfit = totalRevenue - totalCOGS;
+  const budgetedGrossProfit = totalRevenue - budgetedTotalCOGS;
+  const netProfit = grossProfit - sellingExpenseTotal - adminExpenseTotal;
+  const budgetedNetProfit = budgetedGrossProfit - sellingExpenseTotal - adminExpenseTotal;
+
+  return {
+    dateFrom,
+    dateTo,
+    useGrossUpWastage,
+    jobWorkRevenue,
+    ownMaterialRevenue,
+    totalRevenue,
+    ownMetalConsumedCost,
+    productionConsumablesCost,
+    recordedConsumableExpenseTotal,
+    actualWastageExpense,
+    estimatedWastageProvisionKg,
+    estimatedWastageProvisionRs,
+    budgetedWastageExpense,
+    consumptionVarianceCost,
+    directLaborTotal,
+    factoryOverheadTotal,
+    sellingExpenseTotal,
+    adminExpenseTotal,
+    generalExpenseTotal,
+    utilitiesExpenseTotal,
+    totalRecordedExpenses,
+    allocatedExpensesTotal,
+    unallocatedExpensesTotal,
+    totalCOGS,
+    budgetedTotalCOGS,
+    grossProfit,
+    budgetedGrossProfit,
+    netProfit,
+    budgetedNetProfit,
+    wastageVarianceRs: actualWastageExpense - budgetedWastageExpense,
+    netProfitVarianceRs: netProfit - budgetedNetProfit,
+    proratedVoucherCount
   };
 }
 
@@ -692,6 +1161,7 @@ export interface BatchShare {
   ohPerPc: number;
   ohPerKg: number;
   rawWeightKg?: number;
+  wastageKg?: number;
   machineHours?: number;
   allocatedQty?: number;
   qtyUnit?: string;
@@ -710,6 +1180,7 @@ export interface ExpenseAllocationInfo {
   batchCount: number;
   totalWeightKg: number;
   totalRawWeightKg: number;
+  totalWastageWeightKg?: number;
   totalMachineHours: number;
   totalQtyPcs: number;
   allocatedTotal: number;
@@ -750,6 +1221,7 @@ export function computeExpenseAllocations(state: ERPState) {
       generalAllocatedRs: number;
       utilitiesAllocatedRs: number;
       consumableAllocatedRs: number;
+      wastageAllocatedRs: number;
       breakdown: Array<{
         expenseId: string;
         expenseType: ExpenseNature;
@@ -771,6 +1243,7 @@ export function computeExpenseAllocations(state: ERPState) {
       generalAllocatedRs: 0,
       utilitiesAllocatedRs: 0,
       consumableAllocatedRs: 0,
+      wastageAllocatedRs: 0,
       breakdown: []
     };
   });
@@ -786,11 +1259,13 @@ export function computeExpenseAllocations(state: ERPState) {
     const isAllocatable = isExpenseAllocatedToProduction(ex);
     const amount = Number(ex.amount) || 0;
     const totalConsumableQty =
-      expType === 'Consumable Consumption' && Number(ex.consumableQty) > 0
+      (expType === 'Consumable Consumption' || expType === 'Wastage Expense') && Number(ex.consumableQty) > 0
         ? Number(ex.consumableQty)
         : 0;
     const consumableUnit =
-      totalConsumableQty > 0 ? ex.consumableUnit || 'Ltr' : undefined;
+      totalConsumableQty > 0
+        ? ex.consumableUnit || (expType === 'Wastage Expense' ? 'KG' : 'Ltr')
+        : undefined;
     const consumablePoolName =
       totalConsumableQty > 0 ? ex.consumablePoolName || ex.category : undefined;
     const totalUtilityUnits =
@@ -859,20 +1334,23 @@ export function computeExpenseAllocations(state: ERPState) {
       });
     const totalWeightKg = matchedBatches.reduce((s, p) => s + (Number(p.finishedWeightKg) || 0), 0);
     const totalRawWeightKg = matchedBatches.reduce((s, p) => s + (Number(p.rawUsedKg) || 0), 0);
+    const totalWastageWeightKg = matchedBatches.reduce((s, p) => s + Math.max(0, Number(p.wastageKg) || 0), 0);
     const totalMachineHours = matchedBatches.reduce((s, p) => s + getBatchMachineHours(state, p), 0);
     const totalQtyPcs = matchedBatches.reduce((s, p) => s + (Number(p.qtyProduced) || 0), 0);
     const batchCount = matchedBatches.length;
 
     const denominator =
-      basis === 'By Machine Hours (Shifts)'
-        ? totalMachineHours
-        : basis === 'By Piece Count (pcs)'
-          ? totalQtyPcs
-          : basis === 'Equal Per Batch'
-            ? batchCount
-            : basis === 'By Raw Melted Weight (kg)'
-              ? totalRawWeightKg
-              : totalWeightKg;
+      basis === 'By Wastage Weight (kg)'
+        ? totalWastageWeightKg
+        : basis === 'By Machine Hours (Shifts)'
+          ? totalMachineHours
+          : basis === 'By Piece Count (pcs)'
+            ? totalQtyPcs
+            : basis === 'Equal Per Batch'
+              ? batchCount
+              : basis === 'By Raw Melted Weight (kg)'
+                ? totalRawWeightKg
+                : totalWeightKg;
 
     if (batchCount === 0 || denominator <= 0) {
       byExpenseId[ex.id] = {
@@ -909,15 +1387,17 @@ export function computeExpenseAllocations(state: ERPState) {
     const batchShares: BatchShare[] = matchedBatches.map(p => {
       const mHrs = getBatchMachineHours(state, p);
       const metric =
-        basis === 'By Machine Hours (Shifts)'
-          ? mHrs
-          : basis === 'By Piece Count (pcs)'
-            ? Number(p.qtyProduced) || 0
-            : basis === 'Equal Per Batch'
-              ? 1
-              : basis === 'By Raw Melted Weight (kg)'
-                ? Number(p.rawUsedKg) || 0
-                : Number(p.finishedWeightKg) || 0;
+        basis === 'By Wastage Weight (kg)'
+          ? Math.max(0, Number(p.wastageKg) || 0)
+          : basis === 'By Machine Hours (Shifts)'
+            ? mHrs
+            : basis === 'By Piece Count (pcs)'
+              ? Number(p.qtyProduced) || 0
+              : basis === 'Equal Per Batch'
+                ? 1
+                : basis === 'By Raw Melted Weight (kg)'
+                  ? Number(p.rawUsedKg) || 0
+                  : Number(p.finishedWeightKg) || 0;
       const share = metric / denominator;
       const allocatedRs = amount * share;
       const qty = Number(p.qtyProduced) || 0;
@@ -929,12 +1409,15 @@ export function computeExpenseAllocations(state: ERPState) {
           generalAllocatedRs: 0,
           utilitiesAllocatedRs: 0,
           consumableAllocatedRs: 0,
+          wastageAllocatedRs: 0,
           breakdown: []
         };
       }
       byBatchId[p.id].totalAllocatedRs += allocatedRs;
       if (expType === 'Consumable Consumption') {
         byBatchId[p.id].consumableAllocatedRs += allocatedRs;
+      } else if (expType === 'Wastage Expense') {
+        byBatchId[p.id].wastageAllocatedRs += allocatedRs;
       } else {
         byBatchId[p.id].overheadAllocatedRs += allocatedRs;
         if (expType === 'Utilities') {
@@ -955,6 +1438,7 @@ export function computeExpenseAllocations(state: ERPState) {
         allocatedRs
       });
       const rawWt = Number(p.rawUsedKg) || 0;
+      const wasteWt = Math.max(0, Number(p.wastageKg) || 0);
       const allocatedQty = totalConsumableQty > 0 ? totalConsumableQty * share : undefined;
       const allocatedUtilityUnits = totalUtilityUnits > 0 ? totalUtilityUnits * share : undefined;
       return {
@@ -965,6 +1449,7 @@ export function computeExpenseAllocations(state: ERPState) {
         qtyProduced: qty,
         finishedWeightKg: wt,
         rawWeightKg: rawWt,
+        wastageKg: wasteWt,
         machineHours: mHrs > 0 ? mHrs : undefined,
         sharePct: share * 100,
         allocatedRs,
@@ -975,17 +1460,26 @@ export function computeExpenseAllocations(state: ERPState) {
         utilityUnitLabel,
         ohPerPc: qty > 0 ? allocatedRs / qty : 0,
         ohPerKg:
-          basis === 'By Raw Melted Weight (kg)'
-            ? rawWt > 0
-              ? allocatedRs / rawWt
+          basis === 'By Wastage Weight (kg)'
+            ? wasteWt > 0
+              ? allocatedRs / wasteWt
               : 0
-            : wt > 0
-              ? allocatedRs / wt
-              : 0
+            : basis === 'By Raw Melted Weight (kg)'
+              ? rawWt > 0
+                ? allocatedRs / rawWt
+                : 0
+              : wt > 0
+                ? allocatedRs / wt
+                : 0
       };
     });
 
-    const basisKg = basis === 'By Raw Melted Weight (kg)' ? totalRawWeightKg : totalWeightKg;
+    const basisKg =
+      basis === 'By Wastage Weight (kg)'
+        ? totalWastageWeightKg
+        : basis === 'By Raw Melted Weight (kg)'
+          ? totalRawWeightKg
+          : totalWeightKg;
 
     byExpenseId[ex.id] = {
       expenseType: expType,
@@ -997,6 +1491,7 @@ export function computeExpenseAllocations(state: ERPState) {
       batchCount,
       totalWeightKg,
       totalRawWeightKg,
+      totalWastageWeightKg,
       totalMachineHours,
       totalQtyPcs,
       allocatedTotal: amount,

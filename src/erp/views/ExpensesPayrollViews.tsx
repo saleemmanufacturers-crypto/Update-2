@@ -12,6 +12,7 @@ import {
   Plus,
   PlusCircle,
   Receipt,
+  RotateCcw,
   Sliders,
   Trash2,
   Users,
@@ -38,6 +39,7 @@ import {
   groupPendingPayrollsByOperator,
   isConsumablePool,
   isExpenseAllocatedToProduction,
+  isWastageReplacementPool,
   resolveExpenseType,
   type PendingPayrollOperatorGroup
 } from '../engine';
@@ -66,8 +68,9 @@ interface ExpensesViewProps {
   setState: React.Dispatch<React.SetStateAction<ERPState>>;
   onNavigate: (route: RouteId, subTab?: ConfigSubTab) => void;
   onNotify: (msg: string, type?: ToastType) => void;
-  initialSubTab?: 'general' | 'consumables' | 'record' | 'allocate';
+  initialSubTab?: 'general' | 'consumables' | 'wastage' | 'record' | 'allocate';
   preselectedConsumablePoolId?: string;
+  preselectedTargetPartyPoolId?: string;
   onConsumeNavigationHandled?: () => void;
   onConfirmAction?: (opts: { title: string; message: string; okLabel?: string; onConfirm: () => void }) => void;
 }
@@ -94,6 +97,11 @@ const EXPENSE_BASIS_INFO: Array<{ value: string; label: string; hint: string }> 
     hint: ''
   },
   {
+    value: 'By Wastage Weight (kg)',
+    label: 'By Wastage Weight (kg)',
+    hint: 'Distributes wastage expense proportionally by each batch’s actual melting wastage weight (kg) — intended for Party Material batches only.'
+  },
+  {
     value: 'Equal Per Batch',
     label: 'Equal Per Batch',
     hint: 'Splits cost evenly across every matching production batch (standard for fixed setup overheads).'
@@ -107,6 +115,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onNotify,
   initialSubTab,
   preselectedConsumablePoolId,
+  preselectedTargetPartyPoolId,
   onConsumeNavigationHandled,
   onConfirmAction
 }) => {
@@ -116,6 +125,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     () => (state.rawMaterials || []).filter(r => isConsumablePool(state, r)),
     [state]
   );
+  const wastagePools = useMemo(
+    () => (state.rawMaterials || []).filter(r => isWastageReplacementPool(r)),
+    [state.rawMaterials]
+  );
+  const partyRawPools = useMemo(
+    () =>
+      (state.rawMaterials || []).filter(
+        r =>
+          r.ownershipType === 'Party Material' &&
+          (r.unit || 'KG').toUpperCase() === 'KG' &&
+          !isConsumablePool(state, r) &&
+          !isWastageReplacementPool(r)
+      ),
+    [state]
+  );
   const mfgItems = useMemo(
     () => (state.items || []).filter(i => i.category !== 'Trading Item'),
     [state.items]
@@ -123,7 +147,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const defaultStdId = getDefaultStandard(state).id;
 
   const [showRecordModal, setShowRecordModal] = useState<boolean>(
-    Boolean(preselectedConsumablePoolId || initialSubTab === 'consumables')
+    Boolean(
+      preselectedConsumablePoolId ||
+        preselectedTargetPartyPoolId ||
+        initialSubTab === 'consumables' ||
+        initialSubTab === 'wastage'
+    )
   );
   const [showAllocateModal, setShowAllocateModal] = useState<boolean>(
     initialSubTab === 'allocate'
@@ -131,7 +160,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   // Stage 1: Standardized Expense Voucher Form State
   const [expenseType, setExpenseType] = useState<ExpenseNature>(
-    preselectedConsumablePoolId || initialSubTab === 'consumables' ? 'Consumable Consumption' : 'General'
+    initialSubTab === 'wastage' || preselectedTargetPartyPoolId
+      ? 'Wastage Expense'
+      : preselectedConsumablePoolId || initialSubTab === 'consumables'
+        ? 'Consumable Consumption'
+        : 'General'
   );
   const firstGeneralCat =
     expenseCategories.find(c => (c.expenseType || 'General') === 'General') || expenseCategories[0];
@@ -139,6 +172,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     expenseCategories.find(c => c.expenseType === 'Utilities') || expenseCategories[0];
 
   const [date, setDate] = useState(today);
+  const [periodFrom, setPeriodFrom] = useState('');
+  const [periodTo, setPeriodTo] = useState('');
   const [category, setCategory] = useState(firstGeneralCat?.name || 'Repairs & Maintenance');
   const [useCustomCategory, setUseCustomCategory] = useState(false);
   const [customCategoryName, setCustomCategoryName] = useState('');
@@ -152,9 +187,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     'General Admin (Non-Production)' | 'Direct Selling / Dispatch'
   >('General Admin (Non-Production)');
 
-  // Consumable Issue fields
-  const firstPoolId = consumablePools[0]?.id || '';
+  // Consumable / Wastage Replacement Issue fields
+  const isPoolIssue = expenseType === 'Consumable Consumption' || expenseType === 'Wastage Expense';
+  const activePools = expenseType === 'Wastage Expense' ? wastagePools : consumablePools;
+  const firstPoolId =
+    initialSubTab === 'wastage' ? wastagePools[0]?.id || '' : consumablePools[0]?.id || '';
   const [consumablePoolId, setConsumablePoolId] = useState(preselectedConsumablePoolId || firstPoolId);
+  const [targetPartyPoolId, setTargetPartyPoolId] = useState(preselectedTargetPartyPoolId || '');
   const [consumableQty, setConsumableQty] = useState(0);
   const [utilityUnits, setUtilityUnits] = useState(0);
 
@@ -203,6 +242,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     amount: number;
     accountId: string;
     consumablePoolId: string;
+    targetPartyPoolId: string;
     consumableQty: number;
     utilityUnits: number;
     description: string;
@@ -213,14 +253,24 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   }, [state.accounts, accountId]);
 
   useEffect(() => {
-    if (!consumablePoolId && consumablePools[0]?.id) {
-      setConsumablePoolId(consumablePools[0].id);
+    if (!isPoolIssue) return;
+    if (!activePools.some(p => p.id === consumablePoolId)) {
+      setConsumablePoolId(activePools[0]?.id || '');
     }
-  }, [consumablePools, consumablePoolId]);
+  }, [isPoolIssue, activePools, consumablePoolId]);
 
   useEffect(() => {
     if (initialSubTab === 'allocate') {
       openAllocationModal();
+      onConsumeNavigationHandled?.();
+    } else if (initialSubTab === 'wastage' || preselectedTargetPartyPoolId) {
+      setShowRecordModal(true);
+      setExpenseType('Wastage Expense');
+      setConsumablePoolId(preselectedConsumablePoolId || wastagePools[0]?.id || '');
+      setTargetPartyPoolId(preselectedTargetPartyPoolId || '');
+      setCategory('Wastage Expense');
+      setUseCustomCategory(false);
+      if (!useCustomCostCenter) setMachineSection('Melting & Die-Casting');
       onConsumeNavigationHandled?.();
     } else if (preselectedConsumablePoolId) {
       setShowRecordModal(true);
@@ -239,7 +289,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       onConsumeNavigationHandled?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialSubTab, preselectedConsumablePoolId]);
+  }, [initialSubTab, preselectedConsumablePoolId, preselectedTargetPartyPoolId]);
 
   const costCenterOptions = useMemo(() => {
     return Array.from(
@@ -292,7 +342,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     }
     const lower = cleanName.toLowerCase();
     const existsInMaster = expenseCategories.some(c => c.name.trim().toLowerCase() === lower);
-    if (existsInMaster || lower === 'consumable' || lower === 'consumable consumption') {
+    if (
+      existsInMaster ||
+      lower === 'consumable' ||
+      lower === 'consumable consumption' ||
+      lower === 'wastage expense'
+    ) {
       onNotify(`Category "${cleanName}" already exists.`, 'error');
       return;
     }
@@ -318,7 +373,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       setCategory(cleanName);
       setUseCustomCategory(false);
       if (!useCustomCostCenter) setMachineSection(defaultCostCenter);
-      if (expenseType !== 'Consumable Consumption') setExpenseType(newCatType);
+      if (expenseType !== 'Consumable Consumption' && expenseType !== 'Wastage Expense') {
+        setExpenseType(newCatType);
+      }
     }
     setNewCatName('');
     onNotify(`Category "${cleanName}" added.`, 'success');
@@ -367,6 +424,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   const handleOpenRecordModal = () => {
     setDate(today);
+    setPeriodFrom('');
+    setPeriodTo('');
     setExpenseType('General');
     setCategory(firstGeneralCat?.name || 'Repairs & Maintenance');
     setUseCustomCategory(false);
@@ -376,6 +435,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setCustomCostCenterName('');
     setAmount(0);
     setConsumableQty(0);
+    setTargetPartyPoolId('');
     setDescription('');
     setNonProdAllocType(
       firstGeneralCat?.defaultAllocationType === 'Direct Selling / Dispatch'
@@ -388,11 +448,19 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const handleSelectExpenseType = (nextType: ExpenseNature) => {
     setExpenseType(nextType);
     if (useCustomCategory) return;
+    if (nextType === 'Wastage Expense') {
+      setCategory('Wastage Expense');
+      if (!useCustomCostCenter) setMachineSection('Melting & Die-Casting');
+      if (!wastagePools.some(p => p.id === consumablePoolId)) {
+        setConsumablePoolId(wastagePools[0]?.id || '');
+      }
+      return;
+    }
     if (nextType === 'Consumable Consumption') {
       setCategory('Consumable');
       if (!useCustomCostCenter) setMachineSection('Melting & Die-Casting');
-      if (!consumablePoolId && consumablePools[0]?.id) {
-        setConsumablePoolId(consumablePools[0].id);
+      if (!consumablePools.some(p => p.id === consumablePoolId)) {
+        setConsumablePoolId(consumablePools[0]?.id || '');
       }
       return;
     }
@@ -417,8 +485,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   };
 
   const selectedConsumablePool = useMemo(
-    () => consumablePools.find(p => p.id === consumablePoolId) || null,
-    [consumablePools, consumablePoolId]
+    () => activePools.find(p => p.id === consumablePoolId) || null,
+    [activePools, consumablePoolId]
   );
 
   const computedConsumableAmount = useMemo(() => {
@@ -436,6 +504,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       });
     const wtKg = batches.reduce((s, p) => s + (Number(p.finishedWeightKg) || 0), 0);
     const rawKg = batches.reduce((s, p) => s + (Number(p.rawUsedKg) || 0), 0);
+    const wasteKg = batches.reduce((s, p) => s + Math.max(0, Number(p.wastageKg) || 0), 0);
     const machineHrs = batches.reduce((s, p) => s + getBatchMachineHours(state, p), 0);
     const missingShiftSet = new Set<string>();
     batches.forEach(p => {
@@ -444,29 +513,33 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     const missingShiftItems = Array.from(missingShiftSet);
     const pcs = batches.reduce((s, p) => s + (Number(p.qtyProduced) || 0), 0);
     const denom =
-      basis === 'By Machine Hours (Shifts)'
-        ? machineHrs
-        : basis === 'By Piece Count (pcs)'
-          ? pcs
-          : basis === 'Equal Per Batch'
-            ? batches.length
-            : basis === 'By Raw Melted Weight (kg)'
-              ? rawKg
-              : wtKg;
+      basis === 'By Wastage Weight (kg)'
+        ? wasteKg
+        : basis === 'By Machine Hours (Shifts)'
+          ? machineHrs
+          : basis === 'By Piece Count (pcs)'
+            ? pcs
+            : basis === 'Equal Per Batch'
+              ? batches.length
+              : basis === 'By Raw Melted Weight (kg)'
+                ? rawKg
+                : wtKg;
     const shares =
       denom > 0
         ? batches.map(p => {
             const mHrs = getBatchMachineHours(state, p);
             const metric =
-              basis === 'By Machine Hours (Shifts)'
-                ? mHrs
-                : basis === 'By Piece Count (pcs)'
-                  ? Number(p.qtyProduced) || 0
-                  : basis === 'Equal Per Batch'
-                    ? 1
-                    : basis === 'By Raw Melted Weight (kg)'
-                      ? Number(p.rawUsedKg) || 0
-                      : Number(p.finishedWeightKg) || 0;
+              basis === 'By Wastage Weight (kg)'
+                ? Math.max(0, Number(p.wastageKg) || 0)
+                : basis === 'By Machine Hours (Shifts)'
+                  ? mHrs
+                  : basis === 'By Piece Count (pcs)'
+                    ? Number(p.qtyProduced) || 0
+                    : basis === 'Equal Per Batch'
+                      ? 1
+                      : basis === 'By Raw Melted Weight (kg)'
+                        ? Number(p.rawUsedKg) || 0
+                        : Number(p.finishedWeightKg) || 0;
             const share = metric / denom;
             const allocatedRs = expAmount * share;
             const qty = Number(p.qtyProduced) || 0;
@@ -476,6 +549,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               itemName: p.itemName,
               qtyProduced: qty,
               finishedWeightKg: Number(p.finishedWeightKg) || 0,
+              wastageKg: Math.max(0, Number(p.wastageKg) || 0),
               machineHours: mHrs,
               sharePct: share * 100,
               allocatedRs,
@@ -483,11 +557,17 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             };
           })
         : [];
-    const basisKg = basis === 'By Raw Melted Weight (kg)' ? rawKg : wtKg;
+    const basisKg =
+      basis === 'By Wastage Weight (kg)'
+        ? wasteKg
+        : basis === 'By Raw Melted Weight (kg)'
+          ? rawKg
+          : wtKg;
     return {
       batches,
       wtKg,
       rawKg,
+      wasteKg,
       machineHrs,
       missingShiftItems,
       pcs,
@@ -558,9 +638,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       setAllocFormBasis(
         focusExpense.allocationBasis && focusExpense.allocationBasis !== 'Direct P&L Charge'
           ? focusExpense.allocationBasis
-          : resolveExpenseType(focusExpense) === 'Utilities'
-            ? 'By Machine Hours (Shifts)'
-            : 'By Finished Weight (kg)'
+          : resolveExpenseType(focusExpense) === 'Wastage Expense'
+            ? 'By Wastage Weight (kg)'
+            : resolveExpenseType(focusExpense) === 'Utilities'
+              ? 'By Machine Hours (Shifts)'
+              : 'By Finished Weight (kg)'
       );
       setAllocFormStdFilter(stdFilter);
     } else if (focusExpense && isExpenseAllocatedToProduction(focusExpense)) {
@@ -574,7 +656,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             e.allocationType === 'Direct Selling / Dispatch' ||
             (e.category || '').toLowerCase().includes('office') ||
             (e.category || '').toLowerCase().includes('admin');
-          return t === 'Utilities' || t === 'Consumable Consumption' || !isSellingOrOffice;
+          return (
+            t === 'Utilities' ||
+            t === 'Consumable Consumption' ||
+            t === 'Wastage Expense' ||
+            !isSellingOrOffice
+          );
         })
         .map(e => e.id);
       setSelectedAllocIds(
@@ -632,8 +719,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setState(prev => {
       const res = postExpenseEntry(prev, {
         date,
-        periodFrom: '',
-        periodTo: '',
+        periodFrom,
+        periodTo,
         expenseType,
         isAllocatedToProduction: false,
         category: resolvedCategory,
@@ -642,10 +729,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         allocationBasis: 'Direct P&L Charge',
         standardIdFilter: 'All',
         machineSection: resolvedCostCenter,
-        amount: expenseType === 'Consumable Consumption' ? computedConsumableAmount : amount,
-        accountId: expenseType === 'Consumable Consumption' ? '' : accountId,
-        consumablePoolId: expenseType === 'Consumable Consumption' ? consumablePoolId : undefined,
-        consumableQty: expenseType === 'Consumable Consumption' ? consumableQty : undefined,
+        amount: isPoolIssue ? computedConsumableAmount : amount,
+        accountId: isPoolIssue ? '' : accountId,
+        consumablePoolId: isPoolIssue ? consumablePoolId : undefined,
+        consumableQty: isPoolIssue ? consumableQty : undefined,
+        targetPartyPoolId: expenseType === 'Wastage Expense' && targetPartyPoolId ? targetPartyPoolId : undefined,
         utilityUnits: expenseType === 'Utilities' && utilityUnits > 0 ? utilityUnits : undefined,
         utilityUnitLabel: expenseType === 'Utilities' && utilityUnits > 0 ? 'kWh' : undefined
       });
@@ -668,9 +756,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       'success'
     );
     setShowRecordModal(false);
+    setPeriodFrom('');
+    setPeriodTo('');
     setDescription('');
     setAmount(0);
     setConsumableQty(0);
+    setTargetPartyPoolId('');
     setUtilityUnits(0);
     setUseCustomCategory(false);
     setCustomCategoryName('');
@@ -781,8 +872,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       onConfirmAction({
         title: `Delete Expense Voucher ${ex.id}?`,
         message: `Remove ${ex.id} (${ex.category} · ${fmtCurr(ex.amount)})?${
-          resolveExpenseType(ex) === 'Consumable Consumption' && ex.consumablePoolName
-            ? ` This will also restore +${fmtNum(ex.consumableQty || 0, 2)} ${ex.consumableUnit || 'Units'} back to ${ex.consumablePoolName}.`
+          (resolveExpenseType(ex) === 'Consumable Consumption' ||
+            resolveExpenseType(ex) === 'Wastage Expense') &&
+          ex.consumablePoolName
+            ? ` This will also restore +${fmtNum(ex.consumableQty || 0, 2)} ${ex.consumableUnit || 'Units'} back to ${ex.consumablePoolName}${
+                resolveExpenseType(ex) === 'Wastage Expense' && ex.targetPartyPoolName
+                  ? ` and subtract ${fmtNum(ex.consumableQty || 0, 2)} ${ex.consumableUnit || 'KG'} from ${ex.targetPartyPoolName}`
+                  : ''
+              }.`
             : ''
         }`,
         okLabel: 'Delete Voucher',
@@ -822,7 +919,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         ex.category,
         ex.description,
         ex.machineSection,
-        ex.consumablePoolName || ''
+        ex.consumablePoolName || '',
+        ex.targetPartyPoolName || ''
       ]);
     });
   }, [state.expenses, filters]);
@@ -858,9 +956,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         const allocated = isExpenseAllocatedToProduction(ex);
         const info = allocations.byExpenseId[ex.id];
         const sourceName =
-          type === 'Consumable Consumption'
-            ? ex.consumablePoolName || 'Consumable Inventory'
-            : accountNameById.get(ex.accountId) || ex.accountId || 'Cash/Bank';
+          type === 'Wastage Expense'
+            ? `${ex.consumablePoolName || 'Wastage Replacement Pool'}${
+                ex.targetPartyPoolName ? ` → ${ex.targetPartyPoolName}` : ''
+              }`
+            : type === 'Consumable Consumption'
+              ? ex.consumablePoolName || 'Consumable Inventory'
+              : accountNameById.get(ex.accountId) || ex.accountId || 'Cash/Bank';
         return [
           ex.id,
           ex.date,
@@ -893,6 +995,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         </span>
       );
     }
+    if (type === 'Wastage Expense') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200">
+          <RotateCcw className="w-3 h-3" />
+          Wastage Expense
+        </span>
+      );
+    }
     if (type === 'Consumable Consumption') {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -917,21 +1027,37 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       expenseType: expType,
       isAllocatedToProduction: allocated,
       date: ex.date,
-      periodFrom: ex.periodFrom || computePrevMonthSameDay(ex.date),
-      periodTo: ex.periodTo || ex.date,
-      category: ex.category === 'Consumable Consumption' ? 'Consumable' : ex.category,
+      periodFrom: ex.periodFrom || '',
+      periodTo: ex.periodTo || '',
+      category:
+        expType === 'Wastage Expense'
+          ? 'Wastage Expense'
+          : ex.category === 'Consumable Consumption'
+            ? 'Consumable'
+            : ex.category,
       useCustomCategory: false,
-      customCategoryName: ex.category === 'Consumable Consumption' ? 'Consumable' : ex.category,
+      customCategoryName:
+        expType === 'Wastage Expense'
+          ? 'Wastage Expense'
+          : ex.category === 'Consumable Consumption'
+            ? 'Consumable'
+            : ex.category,
       allocationType: ex.allocationType,
       allocationBasis:
         ex.allocationBasis && ex.allocationBasis !== 'Direct P&L Charge'
           ? ex.allocationBasis
-          : 'By Finished Weight (kg)',
+          : expType === 'Wastage Expense'
+            ? 'By Wastage Weight (kg)'
+            : 'By Finished Weight (kg)',
       standardIdFilter: ex.standardIdFilter || 'All',
       machineSection: ex.machineSection || 'Factory Floor',
       amount: Number(ex.amount) || 0,
       accountId: ex.accountId || state.accounts[0]?.id || '',
-      consumablePoolId: ex.consumablePoolId || consumablePools[0]?.id || '',
+      consumablePoolId:
+        ex.consumablePoolId ||
+        (expType === 'Wastage Expense' ? wastagePools[0]?.id : consumablePools[0]?.id) ||
+        '',
+      targetPartyPoolId: ex.targetPartyPoolId || '',
       consumableQty: Number(ex.consumableQty) || 0,
       utilityUnits: Number(ex.utilityUnits) || 0,
       description: ex.description || ''
@@ -1013,7 +1139,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             {
               field: 'expenseType',
               label: 'Nature',
-              options: ['All', 'General', 'Utilities', 'Consumable']
+              options: ['All', 'General', 'Utilities', 'Consumable', 'Wastage Expense']
             },
             {
               field: 'allocationStatus',
@@ -1068,9 +1194,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   const info = allocations.byExpenseId[ex.id];
                   const isExp = expandedBatchExpId === ex.id;
                   const sourceLabel =
-                    type === 'Consumable Consumption'
-                      ? ex.consumablePoolName || 'Consumable Inventory'
-                      : accountNameById.get(ex.accountId) || ex.accountId || 'Cash / Bank';
+                    type === 'Wastage Expense'
+                      ? ex.consumablePoolName || 'Wastage Replacement Pool'
+                      : type === 'Consumable Consumption'
+                        ? ex.consumablePoolName || 'Consumable Inventory'
+                        : accountNameById.get(ex.accountId) || ex.accountId || 'Cash / Bank';
                   return (
                     <React.Fragment key={ex.id}>
                       <tr className="hover:bg-slate-50">
@@ -1081,7 +1209,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         <td className="px-4 py-3">
                           <div>{renderTypeBadge(type)}</div>
                           <div className="text-[11px] text-slate-500 mt-1">
-                            {type === 'Consumable Consumption'
+                            {type === 'Wastage Expense' ? (
+                              <>
+                                {sourceLabel}: {fmtNum(ex.consumableQty || 0, 2)} {ex.consumableUnit || 'KG'}
+                                {ex.targetPartyPoolName && (
+                                  <span className="block text-emerald-700 font-medium">
+                                    → Topped up: {ex.targetPartyPoolName}
+                                  </span>
+                                )}
+                              </>
+                            ) : type === 'Consumable Consumption'
                               ? `${sourceLabel}: ${fmtNum(ex.consumableQty || 0, 2)} ${ex.consumableUnit || 'Ltr'}`
                               : type === 'Utilities' && Number(ex.utilityUnits) > 0
                                 ? `${fmtNum(ex.utilityUnits || 0, 1)} ${ex.utilityUnitLabel || 'kWh'} · Rs. ${fmtNum(ex.amount / (Number(ex.utilityUnits) || 1), 2)}/${ex.utilityUnitLabel || 'kWh'}`
@@ -1126,7 +1263,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                               <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                                 Unallocated
                               </span>
-                              <div className="text-[11px] text-slate-400 mt-0.5">In P&amp;L · Ready for costing</div>
+                              {ex.periodFrom && ex.periodTo ? (
+                                <div className="text-[11px] font-mono text-indigo-700 mt-0.5">
+                                  {ex.periodFrom} → {ex.periodTo} · Prorates in P&amp;L
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-slate-400 mt-0.5">In P&amp;L · Ready for costing</div>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1178,6 +1321,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         const hasUtilityUnits = Boolean(info.totalUtilityUnits && info.totalUtilityUnits > 0);
                         const utilUnit = info.utilityUnitLabel || ex.utilityUnitLabel || 'kWh';
                         const isRawBasis = info.basis === 'By Raw Melted Weight (kg)';
+                        const isWastageBasis = info.basis === 'By Wastage Weight (kg)';
                         const isMachineHrBasis = info.basis === 'By Machine Hours (Shifts)';
                         const formatAllocQty = (val: number | undefined, unit: string) => {
                           if (val === undefined || !Number.isFinite(val)) return '—';
@@ -1219,10 +1363,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                       ? `${fmtCurr(info.batchCount > 0 ? ex.amount / info.batchCount : 0)}/batch`
                                       : isMachineHrBasis
                                         ? `${fmtCurr(info.ratePerMachineHr)}/mach. hr (${fmtNum(info.totalMachineHours, 1)} hrs)`
-                                        : `${fmtCurr(info.ratePerKg)}/${isRawBasis ? 'raw kg' : 'kg'}`}{' '}
+                                        : `${fmtCurr(info.ratePerKg)}/${isWastageBasis ? 'waste kg' : isRawBasis ? 'raw kg' : 'kg'}`}{' '}
                                     · Rs. {fmtNum(info.ratePerPc, 2)}/pc
                                     {hasQty && info.qtyPerKg !== undefined && info.basis !== 'Equal Per Batch' && !isMachineHrBasis && (
-                                      <> · {fmtNum(info.qtyPerKg, info.qtyPerKg < 0.01 ? 4 : 3)} {qtyUnit}/{isRawBasis ? 'raw kg' : 'kg'}</>
+                                      <> · {fmtNum(info.qtyPerKg, info.qtyPerKg < 0.01 ? 4 : 3)} {qtyUnit}/{isWastageBasis ? 'waste kg' : isRawBasis ? 'raw kg' : 'kg'}</>
                                     )}
                                     {hasUtilityUnits && info.utilityUnitsPerHr !== undefined && isMachineHrBasis && (
                                       <> · {fmtNum(info.utilityUnitsPerHr, 2)} {utilUnit}/hr</>
@@ -1241,9 +1385,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                         <th className="px-3 py-2 font-semibold text-right">
                                           {isMachineHrBasis
                                             ? 'Machine Hrs'
-                                            : isRawBasis
-                                              ? 'Raw Wt (kg)'
-                                              : 'Finished Wt (kg)'}
+                                            : isWastageBasis
+                                              ? 'Wastage Wt (kg)'
+                                              : isRawBasis
+                                                ? 'Raw Wt (kg)'
+                                                : 'Finished Wt (kg)'}
                                         </th>
                                         <th className="px-3 py-2 font-semibold text-right">Share %</th>
                                         {(hasQty || hasUtilityUnits) && (
@@ -1265,7 +1411,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                           <td className="px-3 py-2 text-right font-mono tabular-nums">
                                             {isMachineHrBasis
                                               ? `${fmtNum(b.machineHours || 0, 2)} hrs`
-                                              : `${fmtNum(isRawBasis ? b.rawWeightKg || 0 : b.finishedWeightKg, 1)} kg`}
+                                              : `${fmtNum(isWastageBasis ? b.wastageKg || 0 : isRawBasis ? b.rawWeightKg || 0 : b.finishedWeightKg, 1)} kg`}
                                           </td>
                                           <td className="px-3 py-2 text-right font-mono tabular-nums">{b.sharePct.toFixed(1)}%</td>
                                           {(hasQty || hasUtilityUnits) && (
@@ -1295,7 +1441,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                         <td className="px-3 py-2 text-right font-mono tabular-nums">
                                           {isMachineHrBasis
                                             ? `${fmtNum(info.totalMachineHours, 1)} hrs`
-                                            : `${fmtNum(isRawBasis ? info.totalRawWeightKg : info.totalWeightKg, 1)} kg`}
+                                            : `${fmtNum(isWastageBasis ? info.totalWastageWeightKg || 0 : isRawBasis ? info.totalRawWeightKg : info.totalWeightKg, 1)} kg`}
                                         </td>
                                         <td className="px-3 py-2 text-right font-mono tabular-nums">100.0%</td>
                                         {(hasQty || hasUtilityUnits) && (
@@ -1359,7 +1505,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     1. Select Unallocated Expense Vouchers ({unallocatedExpenses.length}) *
                   </label>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {(['All', 'General', 'Utilities', 'Consumable Consumption'] as const).map(t => (
+                    {(['All', 'General', 'Utilities', 'Consumable Consumption', 'Wastage Expense'] as const).map(t => (
                       <button
                         key={t}
                         type="button"
@@ -1370,7 +1516,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                             : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                         }`}
                       >
-                        {t === 'Consumable Consumption' ? 'Consumable' : t}
+                        {t === 'Consumable Consumption'
+                          ? 'Consumable'
+                          : t === 'Wastage Expense'
+                            ? 'Wastage'
+                            : t}
                       </button>
                     ))}
                     <span className="text-slate-300">|</span>
@@ -1599,6 +1749,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         <>
                           Machine Time: <strong>{fmtNum(absorptionPreview.machineHrs, 1)} hrs</strong> ({fmtNum(absorptionPreview.machineHrs / 8, 1)} shifts · {fmtNum(absorptionPreview.pcs)} pcs)
                         </>
+                      ) : allocFormBasis === 'By Wastage Weight (kg)' ? (
+                        <>
+                          Wastage Weight: <strong>{fmtNum(absorptionPreview.wasteKg, 2)} kg</strong> ({fmtNum(absorptionPreview.pcs)} pcs)
+                        </>
                       ) : allocFormBasis === 'By Raw Melted Weight (kg)' ? (
                         <>
                           Raw Melted: <strong>{fmtNum(absorptionPreview.rawKg, 1)} kg</strong> ({fmtNum(absorptionPreview.pcs)} pcs)
@@ -1617,7 +1771,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                             ? `+${fmtCurr(absorptionPreview.ratePerBatch)}/batch`
                             : allocFormBasis === 'By Machine Hours (Shifts)'
                               ? `+${fmtCurr(absorptionPreview.ratePerMachineHr)}/mach. hr`
-                              : `+${fmtCurr(absorptionPreview.ratePerKg)}/${allocFormBasis === 'By Raw Melted Weight (kg)' ? 'raw kg' : 'kg'}`}{' '}
+                              : `+${fmtCurr(absorptionPreview.ratePerKg)}/${allocFormBasis === 'By Wastage Weight (kg)' ? 'waste kg' : allocFormBasis === 'By Raw Melted Weight (kg)' ? 'raw kg' : 'kg'}`}{' '}
                           · +Rs. {fmtNum(absorptionPreview.ratePerPc, 2)}/pc
                         </strong>
                       </span>
@@ -1766,7 +1920,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {/* Step 1: Expense Nature */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-2">1. Expense Nature *</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <button
                     type="button"
                     onClick={() => handleSelectExpenseType('General')}
@@ -1814,10 +1968,26 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">Store issue · Deducts stock pool</div>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectExpenseType('Wastage Expense')}
+                    className={`text-left p-2.5 rounded-xl border transition ${
+                      expenseType === 'Wastage Expense'
+                        ? 'border-rose-700 bg-rose-50/80 ring-1 ring-rose-700'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                      <RotateCcw className="w-3.5 h-3.5 text-rose-700" />
+                      <span>Wastage Expense</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Replacement issue · Hits Net Profit</div>
+                  </button>
                 </div>
               </div>
 
-              {expenseType !== 'Consumable Consumption' && state.accounts.length === 0 && (
+              {!isPoolIssue && state.accounts.length === 0 && (
                 <EmptySetupBanner
                   title="Add a Cash or Bank Account First"
                   description="Configure at least one Cash Till or Bank Account so General & Utilities expense payments update your balances."
@@ -1836,6 +2006,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   onNavigate={onNavigate}
                   targetRoute="configurations"
                   targetSubTab="materials"
+                />
+              )}
+
+              {expenseType === 'Wastage Expense' && wastagePools.length === 0 && (
+                <EmptySetupBanner
+                  title="No Wastage Replacement Inventory Pools Found"
+                  description="Purchase replacement metal into the Wastage Replacement inventory (or create a pool there) before charging Wastage Expense."
+                  buttonLabel="Open Wastage Replacement"
+                  onNavigate={onNavigate}
+                  targetRoute="wastage_replacement"
                 />
               )}
 
@@ -1897,7 +2077,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                           if (!useCustomCostCenter) {
                             setMachineSection(matched.defaultCostCenter || 'Factory Floor');
                           }
-                          if (expenseType !== 'Consumable Consumption' && matched.expenseType) {
+                          if (!isPoolIssue && matched.expenseType) {
                             setExpenseType(matched.expenseType);
                           }
                           setNonProdAllocType(
@@ -1908,28 +2088,39 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         }
                       }}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      disabled={expenseType === 'Wastage Expense'}
                     >
-                      {allCategoryOptions.map(catName => (
-                        <option key={catName} value={catName}>
-                          {catName}
-                        </option>
-                      ))}
-                      <option value="__MANAGE__">Add / Remove Category...</option>
+                      {expenseType === 'Wastage Expense' ? (
+                        <option value="Wastage Expense">Wastage Expense</option>
+                      ) : (
+                        <>
+                          {allCategoryOptions.map(catName => (
+                            <option key={catName} value={catName}>
+                              {catName}
+                            </option>
+                          ))}
+                          <option value="__MANAGE__">Add / Remove Category...</option>
+                        </>
+                      )}
                     </select>
                   )}
                 </div>
 
-                {expenseType === 'Consumable Consumption' ? (
+                {isPoolIssue ? (
                   <>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Consumable Inventory Pool *</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {expenseType === 'Wastage Expense'
+                          ? 'Wastage Replacement Asset Pool *'
+                          : 'Consumable Inventory Pool *'}
+                      </label>
                       <select
                         value={consumablePoolId}
                         onChange={e => setConsumablePoolId(e.target.value)}
                         required
                         className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                       >
-                        {consumablePools.map(pool => (
+                        {activePools.map(pool => (
                           <option key={pool.id} value={pool.id}>
                             {pool.name} ({fmtNum(pool.qty, 2)} {pool.unit})
                           </option>
@@ -1939,7 +2130,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Quantity Issued ({selectedConsumablePool?.unit || 'Ltr'}) *
+                        Quantity Issued ({selectedConsumablePool?.unit || (expenseType === 'Wastage Expense' ? 'KG' : 'Ltr')}) *
                       </label>
                       <NumericInput
                         min={0.01}
@@ -1956,10 +2147,39 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                             Avail: {fmtNum(selectedConsumablePool.qty, 2)} {selectedConsumablePool.unit} @{' '}
                             {fmtCurr(selectedConsumablePool.avgRate)}
                           </span>
-                          <strong className="font-mono text-amber-900">Value: {fmtCurr(computedConsumableAmount)}</strong>
+                          <strong
+                            className={`font-mono ${
+                              expenseType === 'Wastage Expense' ? 'text-rose-900' : 'text-amber-900'
+                            }`}
+                          >
+                            Value: {fmtCurr(computedConsumableAmount)}
+                          </strong>
                         </div>
                       )}
                     </div>
+
+                    {expenseType === 'Wastage Expense' && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Top Up Party Material Pool (Optional)
+                        </label>
+                        <select
+                          value={targetPartyPoolId}
+                          onChange={e => setTargetPartyPoolId(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-rose-200 rounded-lg bg-rose-50/30"
+                        >
+                          <option value="">None — Charge Wastage Expense Only</option>
+                          {partyRawPools.map(pool => (
+                            <option key={pool.id} value={pool.id}>
+                              {pool.name} · {pool.partyName} (Book: {fmtNum(pool.qty, 2)} {pool.unit})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          When selected, the issued replacement weight is added back to the party’s raw material stock pool to fill the wastage gap while charging Wastage Expense to Net Profit.
+                        </div>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
@@ -2067,12 +2287,45 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     value={description}
                     onChange={e => setDescription(e.target.value)}
                     placeholder={
-                      expenseType === 'Consumable Consumption'
-                        ? 'Store slip, shift, or dip-stick note...'
-                        : 'Invoice #, meter ref, or notes...'
+                      expenseType === 'Wastage Expense'
+                        ? 'Wastage replacement issue slip or audit note...'
+                        : expenseType === 'Consumable Consumption'
+                          ? 'Store slip, shift, or dip-stick note...'
+                          : 'Invoice #, meter ref, or notes...'
                     }
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                   />
+                </div>
+
+                <div className="sm:col-span-2 p-3 rounded-lg bg-indigo-50/40 border border-indigo-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Expense Period (Optional — for P&amp;L Proration &amp; Allocation)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Leave blank for voucher date, or set e.g. Jan 1 – Jun 30 to spread across months
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Period Start Date</label>
+                      <input
+                        type="date"
+                        value={periodFrom}
+                        onChange={e => setPeriodFrom(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Period End Date</label>
+                      <input
+                        type="date"
+                        value={periodTo}
+                        onChange={e => setPeriodTo(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -2081,14 +2334,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <span>
                   <strong>Ledger Entry:</strong> Dr.{' '}
                   <span className="text-slate-900 font-semibold">
-                    {(useCustomCategory ? customCategoryName : category) || 'Expense'}
+                    {expenseType === 'Wastage Expense'
+                      ? 'Wastage Expense'
+                      : (useCustomCategory ? customCategoryName : category) || 'Expense'}
                   </span>{' '}
                   ({(useCustomCostCenter ? customCostCenterName : machineSection) || 'Factory Floor'}) → Cr.{' '}
                   <span className="text-slate-900 font-semibold">
-                    {expenseType === 'Consumable Consumption'
-                      ? `${selectedConsumablePool?.name || 'Consumable Pool'} Stock`
+                    {isPoolIssue
+                      ? `${selectedConsumablePool?.name || (expenseType === 'Wastage Expense' ? 'Wastage Replacement Pool' : 'Consumable Pool')} Stock`
                       : accountNameById.get(accountId) || 'Cash/Bank'}
                   </span>
+                  {expenseType === 'Wastage Expense' && targetPartyPoolId && (
+                    <span className="text-emerald-700 font-semibold">
+                      {' '}· Top-Up: {partyRawPools.find(p => p.id === targetPartyPoolId)?.name || 'Party Pool'}
+                    </span>
+                  )}
                 </span>
                 <span className="text-slate-500">Status: Unallocated (Allocate later for Unit Cost)</span>
               </div>
@@ -2104,8 +2364,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <button
                   type="submit"
                   disabled={
-                    expenseType === 'Consumable Consumption'
-                      ? consumablePools.length === 0 || consumableQty <= 0
+                    isPoolIssue
+                      ? activePools.length === 0 || consumableQty <= 0
                       : state.accounts.length === 0 || amount <= 0
                   }
                   className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-slatebrand-700 hover:bg-slatebrand-800 disabled:bg-slate-300 rounded-lg shadow-xs transition"
@@ -2122,15 +2382,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {/* Edit Expense Modal */}
       {editExpenseDraft && (() => {
         const d = editExpenseDraft;
-        const draftPool = consumablePools.find(p => p.id === d.consumablePoolId) || null;
+        const draftIsPoolIssue =
+          d.expenseType === 'Consumable Consumption' || d.expenseType === 'Wastage Expense';
+        const draftPools = d.expenseType === 'Wastage Expense' ? wastagePools : consumablePools;
+        const draftPool = draftPools.find(p => p.id === d.consumablePoolId) || null;
         const draftComputedAmt =
-          d.expenseType === 'Consumable Consumption' && draftPool
+          draftIsPoolIssue && draftPool
             ? Number(((Number(d.consumableQty) || 0) * (Number(draftPool.avgRate) || 0)).toFixed(2))
             : d.amount;
 
         const handleSaveExpenseEdit = (e: React.FormEvent) => {
           e.preventDefault();
-          const finalCat = (d.useCustomCategory ? d.customCategoryName : d.category).trim();
+          const finalCat =
+            d.expenseType === 'Wastage Expense'
+              ? 'Wastage Expense'
+              : (d.useCustomCategory ? d.customCategoryName : d.category).trim();
           if (!finalCat) {
             onNotify('Please enter an expense category.', 'error');
             return;
@@ -2140,8 +2406,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             const res = updateExpenseEntry(prev, {
               id: d.id,
               date: d.date,
-              periodFrom: d.isAllocatedToProduction ? d.periodFrom : '',
-              periodTo: d.isAllocatedToProduction ? d.periodTo : '',
+              periodFrom: d.periodFrom,
+              periodTo: d.periodTo,
               expenseType: d.expenseType,
               isAllocatedToProduction: d.isAllocatedToProduction,
               category: finalCat,
@@ -2151,9 +2417,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               standardIdFilter: d.isAllocatedToProduction ? d.standardIdFilter : 'All',
               machineSection: d.machineSection,
               amount: draftComputedAmt,
-              accountId: d.expenseType === 'Consumable Consumption' ? '' : d.accountId,
-              consumablePoolId: d.expenseType === 'Consumable Consumption' ? d.consumablePoolId : undefined,
-              consumableQty: d.expenseType === 'Consumable Consumption' ? d.consumableQty : undefined,
+              accountId: draftIsPoolIssue ? '' : d.accountId,
+              consumablePoolId: draftIsPoolIssue ? d.consumablePoolId : undefined,
+              consumableQty: draftIsPoolIssue ? d.consumableQty : undefined,
+              targetPartyPoolId:
+                d.expenseType === 'Wastage Expense' && d.targetPartyPoolId ? d.targetPartyPoolId : undefined,
               utilityUnits: d.expenseType === 'Utilities' && d.utilityUnits > 0 ? d.utilityUnits : undefined,
               utilityUnitLabel: d.expenseType === 'Utilities' && d.utilityUnits > 0 ? 'kWh' : undefined
             });
@@ -2193,9 +2461,25 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       onChange={e =>
                         setEditExpenseDraft(prev => {
                           if (!prev) return prev;
+                          const nextType = e.target.value as ExpenseNature;
+                          const nextPools = nextType === 'Wastage Expense' ? wastagePools : consumablePools;
                           return {
                             ...prev,
-                            expenseType: e.target.value as ExpenseNature
+                            expenseType: nextType,
+                            category:
+                              nextType === 'Wastage Expense'
+                                ? 'Wastage Expense'
+                                : prev.category === 'Wastage Expense'
+                                  ? 'Consumable'
+                                  : prev.category,
+                            consumablePoolId:
+                              nextType === 'Consumable Consumption' || nextType === 'Wastage Expense'
+                                ? nextPools.some(p => p.id === prev.consumablePoolId)
+                                  ? prev.consumablePoolId
+                                  : nextPools[0]?.id || ''
+                                : prev.consumablePoolId,
+                            allocationBasis:
+                              nextType === 'Wastage Expense' ? 'By Wastage Weight (kg)' : prev.allocationBasis
                           };
                         })
                       }
@@ -2204,6 +2488,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       <option value="General">General Expense</option>
                       <option value="Utilities">Utilities</option>
                       <option value="Consumable Consumption">Consumable</option>
+                      <option value="Wastage Expense">Wastage Expense</option>
                     </select>
                   </div>
 
@@ -2278,10 +2563,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     )}
                   </div>
 
-                  {d.expenseType === 'Consumable Consumption' ? (
+                  {draftIsPoolIssue ? (
                     <>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Consumable Pool</label>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {d.expenseType === 'Wastage Expense' ? 'Replacement Asset Pool' : 'Consumable Pool'}
+                        </label>
                         <select
                           value={d.consumablePoolId}
                           onChange={e =>
@@ -2289,7 +2576,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                           }
                           className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                         >
-                          {consumablePools.map(pool => (
+                          {draftPools.map(pool => (
                             <option key={pool.id} value={pool.id}>
                               {pool.name} ({fmtNum(pool.qty, 2)} {pool.unit})
                             </option>
@@ -2298,7 +2585,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Quantity ({draftPool?.unit || 'Units'})
+                          Quantity ({draftPool?.unit || (d.expenseType === 'Wastage Expense' ? 'KG' : 'Units')})
                         </label>
                         <NumericInput
                           min={0.01}
@@ -2311,10 +2598,39 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">Valuation</label>
-                        <div className="px-3 py-2 text-xs font-mono font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
+                        <div
+                          className={`px-3 py-2 text-xs font-mono font-bold border rounded-lg ${
+                            d.expenseType === 'Wastage Expense'
+                              ? 'text-rose-900 bg-rose-50 border-rose-200'
+                              : 'text-amber-900 bg-amber-50 border-amber-200'
+                          }`}
+                        >
                           {fmtCurr(draftComputedAmt)}
                         </div>
                       </div>
+                      {d.expenseType === 'Wastage Expense' && (
+                        <div className="sm:col-span-2 lg:col-span-3">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Top Up Party Material Pool (Optional)
+                          </label>
+                          <select
+                            value={d.targetPartyPoolId}
+                            onChange={e =>
+                              setEditExpenseDraft(prev =>
+                                prev ? { ...prev, targetPartyPoolId: e.target.value } : prev
+                              )
+                            }
+                            className="w-full px-3 py-2 text-xs border border-rose-200 rounded-lg bg-rose-50/30"
+                          >
+                            <option value="">None — Charge Wastage Expense Only</option>
+                            {partyRawPools.map(pool => (
+                              <option key={pool.id} value={pool.id}>
+                                {pool.name} · {pool.partyName} ({fmtNum(pool.qty, 2)} {pool.unit})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </>
                   ) : (
                     <>
@@ -2404,84 +2720,91 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       onChange={e =>
                         setEditExpenseDraft(prev => (prev ? { ...prev, description: e.target.value } : prev))
                       }
-                      required={d.expenseType !== 'Consumable Consumption'}
+                      required={!draftIsPoolIssue}
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                     />
                   </div>
                 </div>
 
-                {d.isAllocatedToProduction && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Period Start</label>
-                      <input
-                        type="date"
-                        value={d.periodFrom}
-                        onChange={e =>
-                          setEditExpenseDraft(prev => (prev ? { ...prev, periodFrom: e.target.value } : prev))
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Period End</label>
-                      <input
-                        type="date"
-                        value={d.periodTo}
-                        onChange={e =>
-                          setEditExpenseDraft(prev => (prev ? { ...prev, periodTo: e.target.value } : prev))
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Allocation Driver</label>
-                      <select
-                        value={d.allocationBasis}
-                        onChange={e =>
-                          setEditExpenseDraft(prev => (prev ? { ...prev, allocationBasis: e.target.value } : prev))
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      >
-                        {EXPENSE_BASIS_INFO.map(opt => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Batch Scope</label>
-                      <select
-                        value={d.standardIdFilter}
-                        onChange={e =>
-                          setEditExpenseDraft(prev => (prev ? { ...prev, standardIdFilter: e.target.value } : prev))
-                        }
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                      >
-                        <option value="All">All Production Batches</option>
-                        {state.standards.length > 0 && (
-                          <optgroup label="Material Standards">
-                            {state.standards.map(std => (
-                              <option key={std.id} value={std.id}>
-                                {std.material} ({std.id})
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {mfgItems.length > 0 && (
-                          <optgroup label="Manufactured Items">
-                            {mfgItems.map(item => (
-                              <option key={item.code} value={item.code}>
-                                {item.name} ({item.code})
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </select>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Period Start (Optional)</label>
+                    <input
+                      type="date"
+                      value={d.periodFrom}
+                      onChange={e =>
+                        setEditExpenseDraft(prev => (prev ? { ...prev, periodFrom: e.target.value } : prev))
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Period End (Optional)</label>
+                    <input
+                      type="date"
+                      value={d.periodTo}
+                      onChange={e =>
+                        setEditExpenseDraft(prev => (prev ? { ...prev, periodTo: e.target.value } : prev))
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                  {d.isAllocatedToProduction && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Allocation Driver</label>
+                        <select
+                          value={d.allocationBasis}
+                          onChange={e =>
+                            setEditExpenseDraft(prev => (prev ? { ...prev, allocationBasis: e.target.value } : prev))
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          {EXPENSE_BASIS_INFO.map(opt => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Batch Scope</label>
+                        <select
+                          value={d.standardIdFilter}
+                          onChange={e =>
+                            setEditExpenseDraft(prev => (prev ? { ...prev, standardIdFilter: e.target.value } : prev))
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="All">All Production Batches</option>
+                          {state.standards.length > 0 && (
+                            <optgroup label="Material Standards">
+                              {state.standards.map(std => (
+                                <option key={std.id} value={std.id}>
+                                  {std.material} ({std.id})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {mfgItems.length > 0 && (
+                            <optgroup label="Manufactured Items">
+                              {mfgItems.map(item => (
+                                <option key={item.code} value={item.code}>
+                                  {item.name} ({item.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+                    </>
+                  )}
+                  {!d.isAllocatedToProduction && (
+                    <div className="sm:col-span-2 flex items-center text-[11px] text-slate-500">
+                      Setting Start &amp; End dates spreads this expense proportionally across matching months in RPT-01 Profit &amp; Loss.
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
